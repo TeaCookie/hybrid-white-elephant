@@ -1,18 +1,23 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { gameEvents, games, hosts, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
 import { createGame } from "./handlers";
 import {
   appointHelper,
   claimInvite,
+  emailsSentToday,
   getMe,
   inviteMembers,
   listMembers,
   MEMBER_COOKIE,
   optOut,
   previewInvite,
+  renameMember,
+  requestSignInCode,
+  rotateLink,
   setDisplayName,
+  verifySignInCode,
 } from "./members";
 
 const { deps, email, close } = createTestDeps();
@@ -54,6 +59,14 @@ describe("inviting players by email", () => {
     expect(text).toContain("stop all emails for this game");
     expect(text).toContain("remove me and delete my email now");
     expect(text).toContain("http://localhost:3000/privacy");
+  });
+
+  it("tells each player not to forward their link, in the invite and in a replacement link", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    expect(email.sent[0]!.text).toContain("do not forward it to anyone");
+
+    await rotateLink(deps, hostId, gameId, await memberIdOf("ada@example.com"));
+    expect(email.sent[1]!.text).toContain("do not forward it to anyone");
   });
 
   it("requires the host to confirm permission to invite", async () => {
@@ -195,7 +208,29 @@ describe("claiming a seat from the invite link", () => {
     const again = await claim(token);
     expect(again.status).toBe(400);
     expect((await again.json()).error).toBe("invalid-token");
-    expect((await previewInvite(deps, new Request(`http://localhost/api/invites/preview?token=${token}`))).status).toBe(404);
+    expect(again.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("tells a second device the link is already claimed, without naming the game", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const token = inviteToken(email.sent[0]!);
+    await claim(token);
+
+    const preview = await previewInvite(deps, new Request(`http://localhost/api/invites/preview?token=${token}`));
+
+    expect(preview.status).toBe(200);
+    expect(await preview.json()).toEqual({ claimed: true });
+  });
+
+  it("treats an unknown link, or one of a member who removed themselves, as invalid", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const token = inviteToken(email.sent[0]!);
+    await claim(token);
+    await optOutRequest(linkParams(email.sent[0]!, "remove-me"));
+
+    for (const t of ["nonsense", token]) {
+      expect((await previewInvite(deps, new Request(`http://localhost/api/invites/preview?token=${t}`))).status).toBe(404);
+    }
   });
 
   it("rejects unknown, empty and expired links", async () => {
@@ -214,6 +249,448 @@ describe("claiming a seat from the invite link", () => {
 
     expect((await claim(inviteToken(email.sent[0]!))).status).toBe(400);
     expect((await claim(inviteToken(email.sent[1]!))).status).toBe(200);
+  });
+});
+
+/**
+ * Invites an address and claims the link on a first device. Returns the link's token, that device's cookie and the
+ * member's opt-out link parameters, then clears the outbox so a test sees only what happens next.
+ */
+async function firstDevice(address: string, displayName?: string) {
+  await invite({ permissionToInvite: true, emails: [address] });
+  const message = email.sent.at(-1)!;
+  const token = inviteToken(message);
+  const cookie = cookieOf(await claim(token));
+  if (displayName) await setDisplayName(deps, asMember(cookie, "/api/me/display-name", "POST", { displayName }));
+  email.reset();
+  return { token, cookie, stop: linkParams(message, "stop-emails"), remove: linkParams(message, "remove-me") };
+}
+
+function requestCode(token: string, d = deps) {
+  return requestSignInCode(d, jsonRequest("/api/signin/request-code", "POST", { token }));
+}
+
+function verifyCode(token: string, code: string, d = deps) {
+  return verifySignInCode(d, jsonRequest("/api/signin/verify-code", "POST", { token, code }));
+}
+
+/** The six digits in the latest sign-in code email. */
+function emailedCode(): string {
+  return /Your sign-in code is: (\d{6})/.exec(email.sent.at(-1)!.text)![1]!;
+}
+
+describe("signing in on a new device", () => {
+  it("needs a code emailed to the member, and then starts a session on that device", async () => {
+    const { token, cookie: first } = await firstDevice("ada@example.com", "Ada");
+
+    const requested = await requestCode(token);
+    expect(requested.status).toBe(200);
+    expect(email.sent.map((m) => m.to)).toEqual(["ada@example.com"]);
+    expect(email.sent[0]!.text).toMatch(/Your sign-in code is: \d{6}/);
+    expect(email.sent[0]!.text).toContain("expires in 10 minutes");
+    expect(email.sent[0]!.text).toContain("stop all emails for this game");
+
+    const verified = await verifyCode(token, emailedCode());
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toMatchObject({ needsDisplayName: false });
+    const setCookie = verified.headers.get("set-cookie")!;
+    expect(setCookie).toContain(`${MEMBER_COOKIE}=`);
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain(`Max-Age=${90 * 24 * 60 * 60}`);
+
+    const second = cookieOf(verified);
+    expect(second).not.toBe(first);
+    expect((await (await getMe(deps, asMember(second, "/api/me", "GET"))).json()).displayName).toBe("Ada");
+    // The first device stays signed in.
+    expect((await getMe(deps, asMember(first, "/api/me", "GET"))).status).toBe(200);
+  });
+
+  it("answers a request for a code identically whoever the link belongs to, and emails only a real, claimed seat", async () => {
+    const real = await firstDevice("ada@example.com", "Ada");
+    await invite({ permissionToInvite: true, emails: ["unclaimed@example.com"] });
+    const unclaimed = inviteToken(email.sent.at(-1)!);
+    const stopped = await firstDevice("stopped@example.com");
+    await optOutRequest(stopped.stop);
+    const removed = await firstDevice("gone@example.com");
+    await optOutRequest(removed.remove);
+    email.reset();
+
+    const answers: { status: number; body: unknown }[] = [];
+    for (const token of [real.token, unclaimed, stopped.token, removed.token, "nonsense", ""]) {
+      const response = await requestCode(token);
+      answers.push({ status: response.status, body: await response.json() });
+    }
+
+    expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
+    expect(answers[0]!.status).toBe(200);
+    expect(email.sent.map((m) => m.to)).toEqual(["ada@example.com"]);
+  });
+
+  it("rejects a wrong code, and says the same about an unknown link", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const real = emailedCode();
+    const wrong = real === "000000" ? "000001" : "000000";
+
+    const bad = await verifyCode(token, wrong);
+    const unknown = await verifyCode("nonsense", real);
+
+    expect(bad.status).toBe(400);
+    expect(bad.headers.get("set-cookie")).toBeNull();
+    expect(await bad.json()).toEqual({ error: "invalid-code" });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.json()).toEqual({ error: "invalid-code" });
+  });
+
+  it("will not let a code from one member sign in another", async () => {
+    const ada = await firstDevice("ada@example.com");
+    const bob = await firstDevice("bob@example.com");
+    await requestCode(ada.token);
+
+    expect((await verifyCode(bob.token, emailedCode())).status).toBe(400);
+  });
+
+  it("rejects a code after 10 minutes but accepts it just before", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const code = emailedCode();
+    const at = (minutes: number, seconds = 0) => ({
+      ...deps,
+      now: () => new Date(deps.now().getTime() + minutes * 60_000 + seconds * 1000),
+    });
+
+    expect((await verifyCode(token, code, at(10, 1))).status).toBe(400);
+    expect((await verifyCode(token, code, at(9, 59))).status).toBe(200);
+  });
+
+  it("allows 5 attempts: the right code on the fifth works, on the sixth it does not", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const code = emailedCode();
+    const wrong = code === "000000" ? "000001" : "000000";
+
+    for (let i = 0; i < 4; i++) expect((await verifyCode(token, wrong)).status).toBe(400);
+    expect((await verifyCode(token, code)).status).toBe(200);
+
+    await requestCode(token);
+    const second = emailedCode();
+    const wrong2 = second === "000000" ? "000001" : "000000";
+    for (let i = 0; i < 5; i++) expect((await verifyCode(token, wrong2)).status).toBe(400);
+    const late = await verifyCode(token, second);
+    expect(late.status).toBe(400);
+    expect(late.headers.get("set-cookie")).toBeNull();
+  });
+
+  it("works once", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const code = emailedCode();
+
+    expect((await verifyCode(token, code)).status).toBe(200);
+    expect((await verifyCode(token, code)).status).toBe(400);
+  });
+
+  it("is replaced by a newer code, which the older one cannot be used after", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const older = emailedCode();
+    // Space the requests out so rate limiting is not what rejects the older code.
+    const later = { ...deps, now: () => new Date(deps.now().getTime() + 5 * 60_000) };
+    await requestCode(token, later);
+    const newer = emailedCode();
+    expect(newer).not.toBe(older);
+
+    expect((await verifyCode(token, older, later)).status).toBe(400);
+    expect((await verifyCode(token, newer, later)).status).toBe(200);
+  });
+
+  it("limits code requests to 3 an hour, answering the same but sending nothing more", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    const at = (minutes: number) => ({ ...deps, now: () => new Date(deps.now().getTime() + minutes * 60_000) });
+
+    const answers = [];
+    for (const minutes of [0, 1, 2, 3, 30]) {
+      const response = await requestCode(token, at(minutes));
+      answers.push({ status: response.status, body: await response.json() });
+    }
+
+    expect(new Set(answers.map((a) => JSON.stringify(a))).size).toBe(1);
+    expect(email.sent).toHaveLength(3);
+    // A blocked request does not cancel the code already sent (the last one issued, at minute 2, lasts until minute 12).
+    expect((await verifyCode(token, emailedCode(), at(5))).status).toBe(200);
+  });
+
+  it("lets a member ask again once the hour has passed", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    const at = (minutes: number) => ({ ...deps, now: () => new Date(deps.now().getTime() + minutes * 60_000) });
+
+    for (const minutes of [0, 1, 2, 3]) await requestCode(token, at(minutes));
+    expect(email.sent).toHaveLength(3);
+    await requestCode(token, at(63));
+
+    expect(email.sent).toHaveLength(4);
+  });
+
+  it("limits code requests to 10 a day", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    const at = (minutes: number) => ({ ...deps, now: () => new Date(deps.now().getTime() + minutes * 60_000) });
+
+    // Four bursts of three, an hour apart: only the first ten requests of the day send mail.
+    for (const hour of [0, 1, 2, 3]) for (const minute of [0, 1, 2]) await requestCode(token, at(hour * 61 + minute));
+    expect(email.sent).toHaveLength(10);
+
+    await requestCode(token, at(23 * 60));
+    expect(email.sent).toHaveLength(10);
+    await requestCode(token, at(24 * 60 + 5));
+    expect(email.sent).toHaveLength(11);
+  });
+
+  it("counts requests per member, not per game", async () => {
+    const ada = await firstDevice("ada@example.com");
+    const bob = await firstDevice("bob@example.com");
+
+    for (let i = 0; i < 4; i++) await requestCode(ada.token);
+    await requestCode(bob.token);
+
+    expect(email.sent.filter((m) => m.to === "bob@example.com")).toHaveLength(1);
+  });
+
+  it("stores only a keyed hash of the code", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const code = emailedCode();
+
+    const dump = await deps.db.execute(sql`SELECT t::text AS row FROM member_login_codes t`);
+    expect(JSON.stringify(dump)).not.toContain(code);
+  });
+});
+
+async function memberIdOf(address: string): Promise<string> {
+  const listed = (await (await listMembers(deps, hostId, gameId)).json()).members as { id: string; email: string | null }[];
+  return listed.find((m) => m.email === address)!.id;
+}
+
+function rotate(memberId: string, host = hostId, game = gameId) {
+  return rotateLink(deps, host, game, memberId);
+}
+
+describe("rotating a player's link", () => {
+  it("kills the old link and everything signed in with it, and emails the player a new one", async () => {
+    const { token, cookie } = await firstDevice("ada@example.com", "Ada");
+    await requestCode(token);
+    const staleCode = emailedCode();
+    email.reset();
+
+    const response = await rotate(await memberIdOf("ada@example.com"));
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "rotated", emailed: true });
+    // The old link is dead for every purpose.
+    expect((await previewInvite(deps, new Request(`http://localhost/api/invites/preview?token=${token}`))).status).toBe(404);
+    expect((await claim(token)).status).toBe(400);
+    expect((await requestCode(token)).status).toBe(200);
+    expect((await verifyCode(token, staleCode)).status).toBe(400);
+    expect((await getMe(deps, asMember(cookie, "/api/me", "GET"))).status).toBe(401);
+    // The player gets a new one by email, and it works.
+    expect(email.sent.map((m) => m.to)).toEqual(["ada@example.com"]);
+    const fresh = inviteToken(email.sent[0]!);
+    expect(fresh).not.toBe(token);
+    const claimed = await claim(fresh);
+    expect(claimed.status).toBe(200);
+    expect(await claimed.json()).toMatchObject({ needsDisplayName: false });
+  });
+
+  it("closes a code asked for before the rotation, even for the new link", async () => {
+    const { token } = await firstDevice("ada@example.com");
+    await requestCode(token);
+    const staleCode = emailedCode();
+    await rotate(await memberIdOf("ada@example.com"));
+    const fresh = inviteToken(email.sent.at(-1)!);
+    await claim(fresh);
+
+    expect((await verifyCode(fresh, staleCode)).status).toBe(400);
+  });
+
+  it("works on a link that was never claimed", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const old = inviteToken(email.sent[0]!);
+
+    expect((await rotate(await memberIdOf("ada@example.com"))).status).toBe(200);
+
+    expect((await claim(old)).status).toBe(400);
+    expect((await claim(inviteToken(email.sent.at(-1)!))).status).toBe(200);
+  });
+
+  it("never shows the host the new link", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const response = await rotate(await memberIdOf("ada@example.com"));
+
+    const fresh = inviteToken(email.sent.at(-1)!);
+    expect(JSON.stringify(await response.json())).not.toContain(fresh);
+    expect(JSON.stringify(await (await listMembers(deps, hostId, gameId)).json())).not.toContain(fresh);
+  });
+
+  it("still kills the link of someone who stopped emails, but sends nothing and says so", async () => {
+    const { token, stop } = await firstDevice("ada@example.com");
+    await optOutRequest(stop);
+
+    const response = await rotate(await memberIdOf("ada@example.com"));
+
+    expect(await response.json()).toEqual({ status: "rotated", emailed: false });
+    expect(email.sent).toEqual([]);
+    expect((await claim(token)).status).toBe(400);
+  });
+
+  it("is only for the host of that game, and only for its current members", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const ada = await memberIdOf("ada@example.com");
+    const [other] = await deps.db
+      .insert(hosts)
+      .values({ email: "other@example.com", passwordHash: "unused", emailVerifiedAt: new Date() })
+      .returning({ id: hosts.id });
+    const otherGame = (await (await createGame(deps, other!.id, jsonRequest("/api/games", "POST", { name: "Theirs" }))).json()).id;
+    email.reset();
+
+    expect((await rotate(ada, other!.id)).status).toBe(404);
+    expect((await rotate(ada, other!.id, otherGame)).status).toBe(404);
+    expect((await rotate(ada, hostId, otherGame)).status).toBe(404);
+    expect((await rotate("not-a-uuid")).status).toBe(404);
+    expect((await rotate("6f0c3c53-2f5f-4c7e-9a38-0b1f4f7f5a11")).status).toBe(404);
+    expect(email.sent).toEqual([]);
+    const ended = await deps.db.update(games).set({ endedAt: new Date() }).where(eq(games.id, gameId)).returning({ id: games.id });
+    expect(ended).toHaveLength(1);
+    expect((await rotate(ada)).status).toBe(404);
+  });
+
+  it("will not rotate the link of someone who removed themselves", async () => {
+    const { remove } = await firstDevice("ada@example.com");
+    const ada = await memberIdOf("ada@example.com");
+    await optOutRequest(remove);
+
+    expect((await rotate(ada)).status).toBe(404);
+    expect(email.sent).toEqual([]);
+  });
+});
+
+async function emailsToday(d = deps, host = hostId, game = gameId) {
+  const response = await emailsSentToday(d, host, game);
+  return { status: response.status, body: await response.json() };
+}
+
+describe("how many emails were sent today", () => {
+  it("starts at zero", async () => {
+    expect(await emailsToday()).toEqual({ status: 200, body: { date: "2026-12-08", sent: 0 } });
+  });
+
+  it("counts every email sent to the game's members: invites, sign-in codes and new links", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com", "bob@example.com"] });
+    expect((await emailsToday()).body.sent).toBe(2);
+
+    const { token } = await firstDevice("cy@example.com");
+    await requestCode(token);
+    await rotate(await memberIdOf("cy@example.com"));
+    // Cy's invite, sign-in code and new link are three more.
+    expect((await emailsToday()).body.sent).toBe(5);
+  });
+
+  it("leaves out emails that were not sent: stopped members and rate-limited code requests", async () => {
+    const { token, stop } = await firstDevice("ada@example.com");
+    const before = (await emailsToday()).body.sent;
+    for (let i = 0; i < 5; i++) await requestCode(token);
+    expect((await emailsToday()).body.sent).toBe(before + 3);
+
+    await optOutRequest(stop);
+    await requestCode(token);
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    expect((await emailsToday()).body.sent).toBe(before + 3);
+  });
+
+  it("counts only this game, and only today in UTC", async () => {
+    const second = (await (await createGame(deps, hostId, jsonRequest("/api/games", "POST", { name: "Second" }))).json()).id;
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    await invite({ permissionToInvite: true, emails: ["bob@example.com", "cy@example.com"] }, hostId, second);
+    expect((await emailsToday()).body.sent).toBe(1);
+    expect((await emailsToday(deps, hostId, second)).body.sent).toBe(2);
+
+    const justBeforeMidnight = { ...deps, now: () => new Date("2026-12-08T23:59:59Z") };
+    const justAfterMidnight = { ...deps, now: () => new Date("2026-12-09T00:00:00Z") };
+    expect((await emailsToday(justBeforeMidnight)).body).toEqual({ date: "2026-12-08", sent: 1 });
+    expect((await emailsToday(justAfterMidnight)).body).toEqual({ date: "2026-12-09", sent: 0 });
+  });
+
+  it("is only for the host of that game, and carries no addresses", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    const [other] = await deps.db
+      .insert(hosts)
+      .values({ email: "other@example.com", passwordHash: "unused", emailVerifiedAt: new Date() })
+      .returning({ id: hosts.id });
+
+    expect((await emailsToday(deps, other!.id)).status).toBe(404);
+    expect((await emailsToday(deps, hostId, "not-a-uuid")).status).toBe(404);
+    expect(JSON.stringify((await emailsToday()).body)).not.toContain("@");
+    for (const table of ["email_sends"]) {
+      const dump = await deps.db.execute(sql.raw(`SELECT t::text AS row FROM ${table} t`));
+      expect(JSON.stringify(dump)).not.toContain("ada@example.com");
+    }
+  });
+});
+
+function rename(memberId: string, displayName: unknown, host = hostId, game = gameId) {
+  return renameMember(deps, host, game, memberId, jsonRequest(`/api/games/${game}/members/${memberId}`, "PATCH", { displayName }));
+}
+
+describe("the host renaming a player", () => {
+  it("changes the name everyone sees, tidied the way a player's own choice is", async () => {
+    const cookie = await firstDevice("ada@example.com", "Ad").then((d) => d.cookie);
+    const ada = await memberIdOf("ada@example.com");
+
+    const response = await rename(ada, "  Ada   Lovelace ");
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ displayName: "Ada Lovelace" });
+    expect((await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json()).displayName).toBe("Ada Lovelace");
+    expect((await (await listMembers(deps, hostId, gameId)).json()).members[0].displayName).toBe("Ada Lovelace");
+  });
+
+  it("can name someone who has not chosen a name, or has not even joined", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+
+    expect((await rename(await memberIdOf("ada@example.com"), "Ada")).status).toBe(200);
+  });
+
+  it("keeps names unique within the game, ignoring case", async () => {
+    await firstDevice("ada@example.com", "Ada");
+    await firstDevice("bob@example.com", "Bob");
+    const bob = await memberIdOf("bob@example.com");
+
+    const clash = await rename(bob, "ADA");
+    expect(clash.status).toBe(409);
+    expect((await clash.json()).error).toBe("display-name-taken");
+    expect((await rename(bob, "BOB")).status).toBe(200);
+  });
+
+  it("must be 1 to 40 visible characters", async () => {
+    await firstDevice("ada@example.com", "Ada");
+    const ada = await memberIdOf("ada@example.com");
+
+    for (const displayName of ["", "   ", "x".repeat(41), "bad\nname", 5, undefined]) {
+      expect((await rename(ada, displayName)).status).toBe(422);
+    }
+  });
+
+  it("is only for the host of that game, and only for its current members", async () => {
+    const { remove } = await firstDevice("ada@example.com", "Ada");
+    const ada = await memberIdOf("ada@example.com");
+    const [other] = await deps.db
+      .insert(hosts)
+      .values({ email: "other@example.com", passwordHash: "unused", emailVerifiedAt: new Date() })
+      .returning({ id: hosts.id });
+
+    expect((await rename(ada, "Mine", other!.id)).status).toBe(404);
+    expect((await rename("not-a-uuid", "Mine")).status).toBe(404);
+    expect((await rename("6f0c3c53-2f5f-4c7e-9a38-0b1f4f7f5a11", "Mine")).status).toBe(404);
+    await optOutRequest(remove);
+    expect((await rename(ada, "Mine")).status).toBe(404);
   });
 });
 

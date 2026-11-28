@@ -16,7 +16,10 @@ export default function Privacy() {
           Every email we send has two links: one to stop all emails for this game, and one to remove you from the game and delete
           your email straight away.
         </li>
-        <li>You never need an account or password to play. Your invite link signs this device in.</li>
+        <li>
+          You never need an account or password to play. Your invite link signs the first device in. To sign in on another
+          device, we email you a six-digit code that expires in 10 minutes. Please do not forward your link to anyone.
+        </li>
       </ul>
     </main>
   );
