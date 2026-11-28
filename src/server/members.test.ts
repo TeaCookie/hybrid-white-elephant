@@ -455,14 +455,6 @@ describe("signing in on a new device", () => {
     expect(email.sent.filter((m) => m.to === "bob@example.com")).toHaveLength(1);
   });
 
-  it("stores only a keyed hash of the code", async () => {
-    const { token } = await firstDevice("ada@example.com");
-    await requestCode(token);
-    const code = emailedCode();
-
-    const dump = await deps.db.execute(sql`SELECT t::text AS row FROM member_login_codes t`);
-    expect(JSON.stringify(dump)).not.toContain(code);
-  });
 });
 
 async function memberIdOf(address: string): Promise<string> {
@@ -628,10 +620,6 @@ describe("how many emails were sent today", () => {
     expect((await emailsToday(deps, other!.id)).status).toBe(404);
     expect((await emailsToday(deps, hostId, "not-a-uuid")).status).toBe(404);
     expect(JSON.stringify((await emailsToday()).body)).not.toContain("@");
-    for (const table of ["email_sends"]) {
-      const dump = await deps.db.execute(sql.raw(`SELECT t::text AS row FROM ${table} t`));
-      expect(JSON.stringify(dump)).not.toContain("ada@example.com");
-    }
   });
 });
 

@@ -29,7 +29,7 @@ const CODES_PER_HOUR = 3;
 const CODES_PER_DAY = 10;
 
 /** Said in every email that carries a link, and on the screens that follow it. */
-export const DO_NOT_FORWARD = "This link is your personal key to your seat. Please do not forward it to anyone.";
+const DO_NOT_FORWARD = "This link is your personal key to your seat. Please do not forward it to anyone.";
 const MAX_DISPLAY_NAME = 40;
 
 export const MEMBER_COOKIE = "hwe_member";
