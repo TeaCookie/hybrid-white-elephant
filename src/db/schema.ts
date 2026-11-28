@@ -1,4 +1,4 @@
-import { bigserial, boolean, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigserial, boolean, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /** A host's account. Only the argon2id hash of the password is ever stored. */
@@ -108,6 +108,51 @@ export const memberInvites = pgTable("member_invites", {
   usedAt: timestamp("used_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+/**
+ * An emailed six-digit code that signs a member in on an additional device. Only a keyed hash of the code is stored.
+ * It lasts 10 minutes, allows 5 attempts and works once. A member has at most one open code: asking for a new one
+ * closes the old. Closed rows stay, because they are how requests are counted for rate limiting.
+ */
+export const memberLoginCodes = pgTable(
+  "member_login_codes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    memberId: uuid("member_id")
+      .notNull()
+      .references(() => members.id, { onDelete: "cascade" }),
+    codeHash: text("code_hash").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    attempts: integer("attempts").notNull().default(0),
+    /** Set when the code is used, or replaced by a newer one. */
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** Taken from the app's clock, like every other time the server records. */
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index("member_login_codes_member_created").on(t.memberId, t.createdAt),
+    uniqueIndex("member_login_codes_one_open").on(t.memberId).where(sql`${t.closedAt} is null`),
+  ],
+);
+
+/**
+ * One row for every email sent to a member: which game, what kind and when, never to whom. It exists so the host
+ * can see how many were sent today. Rows go with the game.
+ */
+export const emailSends = pgTable(
+  "email_sends",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    gameId: uuid("game_id")
+      .notNull()
+      .references(() => games.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: ["invite", "sign-in-code", "new-link"] }).notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("email_sends_game_sent").on(t.gameId, t.sentAt)],
+);
+
+export type EmailKind = (typeof emailSends.$inferInsert)["kind"];
 
 /** A player's long-lived session. The cookie carries the raw token; only its SHA-256 is stored. */
 export const memberSessions = pgTable("member_sessions", {

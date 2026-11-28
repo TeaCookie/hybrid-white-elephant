@@ -39,6 +39,14 @@ export function emailLookupHash(keys: EmailKeys, email: string): string {
 }
 
 /**
+ * Keyed hash of a sign-in code, bound to the member it was issued to. Six digits are easy to brute-force
+ * from an unkeyed hash, so the key matters if the table ever leaks.
+ */
+export function loginCodeHash(keys: EmailKeys, memberId: string, code: string): string {
+  return mac(keys, `login-code:${memberId}`, code).toString("hex");
+}
+
+/**
  * The token in a member's opt-out links. It is derived, not stored, so it is the same in every
  * email that member receives and keeps working for as long as the seat exists.
  */
