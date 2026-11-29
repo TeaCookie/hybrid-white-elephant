@@ -5,6 +5,7 @@ import {
   deriveBoard,
   DEFAULT_RULES,
   ROLES,
+  registeredGifts,
   rulesInForce,
   type Actor,
   type Command,
@@ -190,6 +191,7 @@ describe("engine: board derived from the event log", () => {
       name: null,
       version: 0,
       helpers: [],
+      gifts: [],
       turnHolder: null,
       rules: DEFAULT_RULES,
       ruleVersion: 0,
@@ -204,6 +206,7 @@ describe("engine: board derived from the event log", () => {
       name: "Office exchange",
       version: 1,
       helpers: [],
+      gifts: [],
       turnHolder: null,
       rules: DEFAULT_RULES,
       ruleVersion: 1,
@@ -218,6 +221,7 @@ describe("engine: board derived from the event log", () => {
       name: "Office exchange",
       version: 3,
       helpers: ["helper-1"],
+      gifts: [],
       turnHolder: "player-2",
       rules: DEFAULT_RULES,
       ruleVersion: 1,
@@ -454,6 +458,8 @@ describe("engine: permission table", () => {
     AppointHelper: appointHelper2,
     ConfirmPick: { type: "ConfirmPick" },
     UpdateRules: { type: "UpdateRules", changes: { stealLimit: 2 } },
+    RegisterGift: { type: "RegisterGift", broughtBy: "player-2", photoKey: "photo-1" },
+    SetGiftAltText: { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -462,6 +468,8 @@ describe("engine: permission table", () => {
     AppointHelper: { host: true, helper: false, player: false },
     ConfirmPick: { host: true, helper: true, player: false },
     UpdateRules: { host: true, helper: false, player: false },
+    RegisterGift: { host: true, helper: true, player: false },
+    SetGiftAltText: { host: true, helper: true, player: false },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };
@@ -521,6 +529,144 @@ describe("engine: nobody oversees their own turn", () => {
   it("reports not-permitted rather than self-oversight to a role that may never oversee", () => {
     const history: GameEvent[] = withTurn("player-1");
     expect(run({ type: "ConfirmPick" }, player, history)).toEqual({ ok: false, reason: "not-permitted" });
+  });
+});
+
+describe("engine: registering gifts", () => {
+  const register = (photoKey: string, extra: Partial<Extract<Command, { type: "RegisterGift" }>> = {}): Command => ({
+    type: "RegisterGift",
+    broughtBy: "player-2",
+    photoKey,
+    ...extra,
+  });
+
+  /** Plays a command and appends its events, as the server does. */
+  function play(history: GameEvent[], command: Command, actor: Actor = helper): GameEvent[] {
+    const result = run(command, actor, history);
+    if (!result.ok) throw new Error(`unexpected rejection: ${result.reason}`);
+    return [...history, ...result.events];
+  }
+
+  it("labels gifts automatically, in the order they are registered", () => {
+    let history: GameEvent[] = [created];
+    history = play(history, register("photo-a"));
+    history = play(history, register("photo-b", { broughtBy: "player-3" }), host);
+    history = play(history, register("photo-c"));
+
+    expect(deriveBoard(history).gifts.map((g) => g.label)).toEqual(["Gift 1", "Gift 2", "Gift 3"]);
+    expect(deriveBoard(history).gifts.map((g) => g.number)).toEqual([1, 2, 3]);
+  });
+
+  it("emits a GiftRegistered event that records who brought it and where the photo is", () => {
+    expect(run(register("photo-a", { altText: "  Blue box with a gold bow  " }), helper, [created])).toEqual({
+      ok: true,
+      events: [
+        {
+          type: "GiftRegistered",
+          number: 1,
+          label: "Gift 1",
+          broughtBy: "player-2",
+          photoKey: "photo-a",
+          altText: "Blue box with a gold bow",
+          at,
+        },
+      ],
+    });
+  });
+
+  it("starts with no alt text when none is given", () => {
+    const board = deriveBoard(play([created], register("photo-a")));
+    expect(board.gifts).toEqual([{ number: 1, label: "Gift 1", altText: "" }]);
+  });
+
+  it("keeps brought-by and the photo's storage key out of the board that players see", () => {
+    const board = deriveBoard(play([created], register("secret-photo-key", { broughtBy: "player-2" })));
+    const text = JSON.stringify(board);
+    expect(text).not.toContain("player-2");
+    expect(text).not.toContain("secret-photo-key");
+    expect(text).not.toMatch(/broughtBy/i);
+  });
+
+  it("lets server code read brought-by and the photo key from the log", () => {
+    const history = play(play([created], register("photo-a")), register("photo-b", { broughtBy: "player-3" }));
+    expect(registeredGifts(history)).toEqual([
+      { number: 1, label: "Gift 1", altText: "", broughtBy: "player-2", photoKey: "photo-a" },
+      { number: 2, label: "Gift 2", altText: "", broughtBy: "player-3", photoKey: "photo-b" },
+    ]);
+  });
+
+  it("rejects a gift before the game exists", () => {
+    expect(run(register("photo-a"), helper, [])).toEqual({ ok: false, reason: "game-not-created" });
+  });
+
+  it("requires someone who brought it and a photo", () => {
+    expect(run(register("photo-a", { broughtBy: "  " }), helper, [created])).toEqual({ ok: false, reason: "member-required" });
+    expect(run(register(""), helper, [created])).toEqual({ ok: false, reason: "photo-required" });
+  });
+
+  it("rejects alt text that is too long", () => {
+    expect(run(register("photo-a", { altText: "x".repeat(501) }), helper, [created])).toEqual({
+      ok: false,
+      reason: "alt-text-too-long",
+    });
+    expect(run(register("photo-a", { altText: "x".repeat(500) }), helper, [created]).ok).toBe(true);
+  });
+
+  it("never numbers two gifts the same, however the history grows", () => {
+    let history: GameEvent[] = [created, { type: "HelperAppointed", memberId: "helper-1", at }];
+    for (let i = 0; i < 12; i++) history = play(history, register(`photo-${i}`));
+    const numbers = deriveBoard(history).gifts.map((g) => g.number);
+    expect(new Set(numbers).size).toBe(12);
+    expect(deriveBoard(history).gifts.at(-1)?.label).toBe("Gift 12");
+  });
+});
+
+describe("engine: gift alt text", () => {
+  const registered: GameEvent[] = [
+    created,
+    { type: "GiftRegistered", number: 1, label: "Gift 1", broughtBy: "player-2", photoKey: "photo-a", altText: "", at },
+  ];
+  const setAlt = (altText: string, giftNumber = 1): Command => ({ type: "SetGiftAltText", giftNumber, altText });
+
+  it("lets a helper or the host add alt text", () => {
+    for (const actor of [helper, host]) {
+      expect(run(setAlt("A tall red box"), actor, registered)).toEqual({
+        ok: true,
+        events: [{ type: "GiftAltTextChanged", number: 1, altText: "A tall red box", at }],
+      });
+    }
+  });
+
+  it("can be changed again at any time, including during a turn", () => {
+    let history: GameEvent[] = [...registered, { type: "TurnStarted", memberId: "player-2", at }];
+    for (const text of ["First", "Second", "Third"]) {
+      const result = run(setAlt(text), helper, history);
+      expect(result.ok).toBe(true);
+      if (result.ok) history = [...history, ...result.events];
+    }
+    expect(deriveBoard(history).gifts[0]?.altText).toBe("Third");
+  });
+
+  it("is allowed even while the helper has the turn: editing text is not oversight of a turn", () => {
+    const history: GameEvent[] = [...registered, { type: "TurnStarted", memberId: "helper-1", at }];
+    expect(run(setAlt("Shiny"), helper, history).ok).toBe(true);
+  });
+
+  it("trims, and an empty text clears it", () => {
+    const withText: GameEvent[] = [...registered, { type: "GiftAltTextChanged", number: 1, altText: "Old", at }];
+    expect(run(setAlt("  New  "), helper, withText)).toMatchObject({ ok: true, events: [{ altText: "New" }] });
+    expect(run(setAlt("   "), helper, withText)).toMatchObject({ ok: true, events: [{ altText: "" }] });
+  });
+
+  it("rejects an unknown gift, an unchanged text and text that is too long", () => {
+    expect(run(setAlt("x", 2), helper, registered)).toEqual({ ok: false, reason: "unknown-gift" });
+    expect(run(setAlt("x", 0), helper, registered)).toEqual({ ok: false, reason: "unknown-gift" });
+    expect(run(setAlt(""), helper, registered)).toEqual({ ok: false, reason: "no-changes" });
+    expect(run(setAlt("x".repeat(501)), helper, registered)).toEqual({ ok: false, reason: "alt-text-too-long" });
+  });
+
+  it("is refused to players", () => {
+    expect(run(setAlt("x"), player, registered)).toEqual({ ok: false, reason: "not-permitted" });
   });
 });
 

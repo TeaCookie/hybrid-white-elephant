@@ -10,7 +10,7 @@ export default defineConfig({
         resolve: { alias },
         test: {
           name: "engine",
-          include: ["src/engine/**/*.test.ts", "src/adapters/**/*.test.ts"],
+          include: ["src/engine/**/*.test.ts", "src/adapters/**/*.test.ts", "src/client/**/*.test.ts"],
           environment: "node",
         },
       },

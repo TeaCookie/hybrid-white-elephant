@@ -12,6 +12,16 @@ export class FakePhotoStorage implements PhotoStorage {
     return this.objects.get(key)?.bytes ?? null;
   }
 
+  /** Every key currently stored, so tests can check that nothing was left behind. */
+  keys(): string[] {
+    return [...this.objects.keys()];
+  }
+
+  /** Forgets everything, between tests. */
+  reset(): void {
+    this.objects.clear();
+  }
+
   async delete(key: string): Promise<void> {
     this.objects.delete(key);
   }

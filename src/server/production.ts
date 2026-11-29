@@ -1,20 +1,9 @@
+import { PostgresPhotoStorage } from "@/adapters/postgres-photo-storage";
 import { ResendEmailSender } from "@/adapters/resend-email";
 import { createDb } from "@/db/client";
 import type { EmailSender } from "@/ports/email";
-import type { PhotoStorage } from "@/ports/photo-storage";
 import type { Deps } from "./deps";
 import type { EmailKeys } from "./member-crypto";
-
-function notConfigured(what: string): never {
-  throw new Error(`${what} adapter is not configured yet`);
-}
-
-// The photo adapter (R2 or Vercel Blob) arrives with the first feature that needs it.
-const photos: PhotoStorage = {
-  put: async () => notConfigured("Photo storage"),
-  get: async () => notConfigured("Photo storage"),
-  delete: async () => notConfigured("Photo storage"),
-};
 
 function productionEmail(): EmailSender {
   const apiKey = process.env.RESEND_API_KEY;
@@ -51,10 +40,11 @@ export function productionDeps(): Deps {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not set");
   // Email and the base URL are read on first use, so the health check needs only DATABASE_URL.
+  const { db } = createDb(url);
   cached = {
-    db: createDb(url).db,
+    db,
     email: { send: (message) => productionEmail().send(message) },
-    photos,
+    photos: new PostgresPhotoStorage(db),
     now: () => new Date(),
     get baseUrl() {
       return productionBaseUrl();

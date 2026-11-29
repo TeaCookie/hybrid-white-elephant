@@ -34,7 +34,7 @@ CI runs the same commands against a Postgres 16 service container.
 
 - `src/engine`: pure game engine. History, command, actor and time in; events or a rejection out. No I/O.
 - `src/server`: request handlers that take their dependencies (database, email, photo storage, clock) as arguments, so tests can pass fakes.
-- `src/ports` and `src/adapters`: interfaces for email and photo storage, plus in-memory fakes. Real adapters arrive with the features that need them.
+- `src/ports` and `src/adapters`: interfaces for email and photo storage, plus in-memory fakes. The deployed photo adapter keeps gift photos privately in Postgres; the email adapter sends through Resend.
 - `src/app`: thin Next.js routes that wire production dependencies into the handlers.
 
 ## Deploy

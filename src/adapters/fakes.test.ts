@@ -47,3 +47,14 @@ describe("FakePhotoStorage", () => {
     expect(await photos.get("k")).toBeNull();
   });
 });
+
+describe("FakePhotoStorage keys", () => {
+  it("lists what is stored and forgets what is deleted", async () => {
+    const photos = new FakePhotoStorage();
+    await photos.put("a", new Uint8Array([1]), "image/jpeg");
+    await photos.put("b", new Uint8Array([2]), "image/jpeg");
+    await photos.delete("a");
+
+    expect(photos.keys()).toEqual(["b"]);
+  });
+});

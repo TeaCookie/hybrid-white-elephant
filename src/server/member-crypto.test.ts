@@ -4,7 +4,9 @@ import {
   emailLookupHash,
   encryptEmail,
   optOutToken,
+  photoUrlSignature,
   verifyOptOutToken,
+  verifyPhotoUrlSignature,
   type EmailKeys,
 } from "./member-crypto";
 
@@ -63,5 +65,32 @@ describe("opt-out tokens", () => {
   it("reject garbage without throwing", () => {
     expect(verifyOptOutToken(keys, "stop-emails", memberId, "")).toBe(false);
     expect(verifyOptOutToken(keys, "stop-emails", memberId, "not-a-token")).toBe(false);
+  });
+});
+
+describe("signing gift photo URLs", () => {
+  const game = "6f1d1a52-4f0e-4bb7-9f3e-0f6a5f3f1c11";
+  const expires = 1_800_000_000_000;
+
+  it("verifies a signature made for the same game, gift and expiry", () => {
+    const sig = photoUrlSignature(keys, game, 7, expires);
+    expect(verifyPhotoUrlSignature(keys, game, 7, expires, sig)).toBe(true);
+  });
+
+  it("rejects a signature moved to another game, gift or expiry", () => {
+    const sig = photoUrlSignature(keys, game, 7, expires);
+    expect(verifyPhotoUrlSignature(keys, "7f1d1a52-4f0e-4bb7-9f3e-0f6a5f3f1c11", 7, expires, sig)).toBe(false);
+    expect(verifyPhotoUrlSignature(keys, game, 8, expires, sig)).toBe(false);
+    expect(verifyPhotoUrlSignature(keys, game, 7, expires + 1, sig)).toBe(false);
+  });
+
+  it("rejects a signature made with another key, a malformed one and an empty one", () => {
+    expect(verifyPhotoUrlSignature(otherKeys, game, 7, expires, photoUrlSignature(keys, game, 7, expires))).toBe(false);
+    expect(verifyPhotoUrlSignature(keys, game, 7, expires, "not-a-signature")).toBe(false);
+    expect(verifyPhotoUrlSignature(keys, game, 7, expires, "")).toBe(false);
+  });
+
+  it("cannot be confused with an opt-out token for the same text", () => {
+    expect(photoUrlSignature(keys, game, 7, expires)).not.toBe(optOutToken(keys, "stop-emails", game));
   });
 });

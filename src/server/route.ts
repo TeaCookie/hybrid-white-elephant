@@ -35,3 +35,21 @@ export function hostRoute<Params extends Record<string, string> = Record<string,
     }
   };
 }
+
+/**
+ * Like `route`, for endpoints with path parameters that check who is asking themselves
+ * (the host's session or a member's), so no session is required here.
+ */
+export function paramRoute<Params extends Record<string, string>>(
+  name: string,
+  handler: (deps: Deps, request: Request, params: Params) => Promise<Response>,
+) {
+  return async (request: Request, context: { params: Promise<Params> }): Promise<Response> => {
+    try {
+      return await handler(productionDeps(), request, await context.params);
+    } catch (error) {
+      console.error(`${name}: unhandled error`, describeError(error));
+      return Response.json({ error: "server-error" }, { status: 500 });
+    }
+  };
+}
