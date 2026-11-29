@@ -2,6 +2,14 @@
 export const MAX_PHOTO_EDGE = 1600;
 const JPEG_QUALITY = 0.82;
 
+/** The most the server accepts; a photo this small and already JPEG or WebP can be uploaded without shrinking it. */
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+
+/** Whether a file the browser could not decode is still fit to upload as it is. */
+export function usableAsIs(file: { type: string; size: number }): boolean {
+  return (file.type === "image/jpeg" || file.type === "image/webp") && file.size > 0 && file.size <= MAX_UPLOAD_BYTES;
+}
+
 /** The size a photo is scaled to: its long edge becomes at most 1600 px, proportions kept, never enlarged. */
 export function fitWithin(width: number, height: number, max = MAX_PHOTO_EDGE): { width: number; height: number } {
   if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {

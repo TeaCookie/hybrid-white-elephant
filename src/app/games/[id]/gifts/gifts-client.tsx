@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { resizePhoto } from "@/client/photo-resize";
+import { resizePhoto, usableAsIs } from "@/client/photo-resize";
 
 type Gift = {
   number: number;
@@ -66,7 +66,12 @@ export function GiftsClient({ gameId }: { gameId: string }) {
     setBusy(true);
     try {
       const form = new FormData();
-      form.set("photo", await resizePhoto(file), "gift.jpg");
+      // If this browser cannot decode the photo to shrink it, a JPEG or WebP that is already small goes up as it is.
+      const photo = await resizePhoto(file).catch((error: unknown) => {
+        if (usableAsIs(file)) return file;
+        throw error;
+      });
+      form.set("photo", photo, "gift.jpg");
       form.set("broughtBy", String(data.get("broughtBy") ?? ""));
       form.set("altText", String(data.get("altText") ?? ""));
       const response = await fetch(`/api/games/${gameId}/gifts`, { method: "POST", body: form });

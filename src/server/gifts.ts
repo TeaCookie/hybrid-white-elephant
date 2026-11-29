@@ -4,7 +4,7 @@ import { decide, deriveBoard, registeredGifts, type Actor, type RegisteredGift }
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
 import type { Deps } from "./deps";
-import { MAX_PHOTO_BYTES, PHOTO_URL_MS, sniffPhotoType } from "./gift-photos";
+import { MAX_PHOTO_BYTES, photoExtension, PHOTO_URL_MS, sniffPhotoType } from "./gift-photos";
 import { loadHistory, rejection } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
@@ -13,7 +13,7 @@ import { photoUrlSignature, verifyPhotoUrlSignature } from "./member-crypto";
 /** Room for the form's own framing around the largest photo. */
 const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
 
-type Access = { role: "host" | "helper" | "player"; memberId: string };
+type Access = Actor;
 
 /**
  * Who is asking about a game, from either session: the host who owns it, or a member of it. Anyone else gets 401 when
@@ -43,10 +43,6 @@ async function staffAccess(deps: Deps, request: Request, gameId: string, activeO
   const access = await accessTo(deps, request, gameId, activeOnly);
   if (access instanceof Response) return access;
   return access.role === "player" ? json({ error: "not-permitted" }, 403) : access;
-}
-
-function actorOf(access: Access): Actor {
-  return { memberId: access.memberId, role: access.role };
 }
 
 /** What every member may see of a gift: its label, its alt text and a 15-minute link to its photo. Never who brought it. */
@@ -93,7 +89,7 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
   const rawAlt = form.get("altText");
   const altText = typeof rawAlt === "string" ? rawAlt : undefined;
 
-  const photoKey = `games/${gameId}/gifts/${randomUUID()}.${type === "image/webp" ? "webp" : "jpg"}`;
+  const photoKey = `games/${gameId}/gifts/${randomUUID()}.${photoExtension(type)}`;
   await deps.photos.put(photoKey, bytes, type);
 
   let outcome;
@@ -117,7 +113,7 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         history,
         command: { type: "RegisterGift", broughtBy, photoKey, altText },
         version: history.length,
-        actor: actorOf(access),
+        actor: access,
         now: deps.now(),
       });
       if (!decision.ok) return { kind: "rejected", decision } as const;
@@ -197,7 +193,7 @@ export async function setGiftAltText(deps: Deps, request: Request, gameId: strin
       history,
       command: { type: "SetGiftAltText", giftNumber, altText },
       version: history.length,
-      actor: actorOf(access),
+      actor: access,
       now: deps.now(),
     });
     if (!decision.ok) return { kind: "rejected", decision } as const;
@@ -245,7 +241,8 @@ export async function getGiftPhoto(deps: Deps, request: Request, gameId: string,
       "content-type": type,
       "content-length": String(bytes.byteLength),
       "x-content-type-options": "nosniff",
-      "cache-control": "private, max-age=300",
+      // Never let the browser reuse the photo past the moment its link expires.
+      "cache-control": `private, max-age=${Math.max(0, Math.min(300, Math.floor((expires - deps.now().getTime()) / 1000)))}`,
     },
   });
 }

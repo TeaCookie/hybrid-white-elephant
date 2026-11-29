@@ -18,3 +18,8 @@ export function sniffPhotoType(bytes: Uint8Array): PhotoType | null {
   if (startsWith(bytes, 0, "RIFF") && startsWith(bytes, 8, "WEBP")) return "image/webp";
   return null;
 }
+
+/** The file extension a stored photo's key ends with. */
+export function photoExtension(type: PhotoType): "jpg" | "webp" {
+  return type === "image/webp" ? "webp" : "jpg";
+}

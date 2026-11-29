@@ -346,6 +346,15 @@ describe("serving photos by short-lived signed URL", () => {
     expect(response.headers.get("cache-control")).not.toMatch(/\bpublic\b/);
   });
 
+  it("tells the browser to stop reusing a photo no later than its link expires", async () => {
+    const gift = await registered();
+    const maxAge = (response: Response) => Number(/max-age=(\d+)/.exec(response.headers.get("cache-control") ?? "")?.[1]);
+
+    expect(maxAge(await fetchPhoto(bob.cookie, gift.photoUrl))).toBe(300);
+    clock = new Date(START.getTime() + 14 * 60 * 1000 + 30 * 1000);
+    expect(maxAge(await fetchPhoto(bob.cookie, gift.photoUrl))).toBe(30);
+  });
+
   it("stops working after 15 minutes, and a fresh list gives a fresh URL", async () => {
     const gift = await registered();
     clock = new Date(START.getTime() + 15 * 60 * 1000 - 1);

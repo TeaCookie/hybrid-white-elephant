@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitWithin, MAX_PHOTO_EDGE } from "./photo-resize";
+import { fitWithin, MAX_PHOTO_EDGE, usableAsIs } from "./photo-resize";
 
 describe("fitWithin", () => {
   it("scales a large landscape photo so its long edge is 1600 px, keeping the proportions", () => {
@@ -24,5 +24,19 @@ describe("fitWithin", () => {
     expect(() => fitWithin(0, 100)).toThrow();
     expect(() => fitWithin(100, -1)).toThrow();
     expect(() => fitWithin(Number.NaN, 100)).toThrow();
+  });
+});
+
+describe("usableAsIs", () => {
+  it("accepts a small JPEG or WebP", () => {
+    expect(usableAsIs({ type: "image/jpeg", size: 500_000 })).toBe(true);
+    expect(usableAsIs({ type: "image/webp", size: 500_000 })).toBe(true);
+  });
+
+  it("refuses HEIC, an unknown type, an empty file and one over the server's limit", () => {
+    expect(usableAsIs({ type: "image/heic", size: 500_000 })).toBe(false);
+    expect(usableAsIs({ type: "", size: 500_000 })).toBe(false);
+    expect(usableAsIs({ type: "image/jpeg", size: 0 })).toBe(false);
+    expect(usableAsIs({ type: "image/jpeg", size: 5 * 1024 * 1024 })).toBe(false);
   });
 });
