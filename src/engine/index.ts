@@ -71,7 +71,10 @@ export type Command =
   | { type: "CreateGame"; name: string; rules?: Partial<Rules> }
   | { type: "UpdateRules"; changes: Partial<Rules> }
   | { type: "AppointHelper"; memberId: string }
-  | { type: "ConfirmPick" };
+  | { type: "ConfirmPick" }
+  /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
+  | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
+  | { type: "SetGiftAltText"; giftNumber: number; altText: string };
 
 export type CommandType = Command["type"];
 
@@ -81,6 +84,9 @@ export type GameEvent =
   /** The complete rules as of a new numbered version. Applies to what happens after it. */
   | { type: "RulesChanged"; ruleVersion: number; rules: Rules; at: string }
   | { type: "HelperAppointed"; memberId: string; at: string }
+  /** `broughtBy` and `photoKey` stay in the log: the board players see never carries them. */
+  | { type: "GiftRegistered"; number: number; label: string; broughtBy: string; photoKey: string; altText: string; at: string }
+  | { type: "GiftAltTextChanged"; number: number; altText: string; at: string }
   /** Emitted by the turn flow added with the draw; the engine core only reads it. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
@@ -94,12 +100,23 @@ export type RuleVersion = {
   effectiveFromVersion: number;
 };
 
+/**
+ * A gift as every member sees it: its automatic label and the alt text for its photo. Who brought it is
+ * hidden until the reveal at the end, and the photo's storage key is never exposed.
+ */
+export type BoardGift = { number: number; label: string; altText: string };
+
+/** A gift with the facts only server code may read: who brought it and where its photo is stored. */
+export type RegisteredGift = BoardGift & { broughtBy: string; photoKey: string };
+
 export type Board = {
   created: boolean;
   name: string | null;
   /** Number of events in the log. */
   version: number;
   helpers: string[];
+  /** Registered gifts in the order they were registered. */
+  gifts: BoardGift[];
   /** The member whose turn it is, or null when no turn is under way. */
   turnHolder: string | null;
   /** The rules in force now. Visible to everyone from the start, the final-swap percentage included. */
@@ -119,6 +136,9 @@ export type Rejection =
   | "member-required"
   | "already-helper"
   | "no-pending-pick"
+  | "photo-required"
+  | "alt-text-too-long"
+  | "unknown-gift"
   | "not-permitted"
   | "self-oversight"
   | "no-changes"
@@ -160,6 +180,9 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   UpdateRules: { roles: { host: true, helper: false, player: false }, oversight: false },
   AppointHelper: { roles: { host: true, helper: false, player: false }, oversight: false },
   ConfirmPick: { roles: { host: true, helper: true, player: false }, oversight: true },
+  // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
+  RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
+  SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -167,6 +190,7 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
 const TIME_OF_DAY = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_NAME_LENGTH = 100;
+export const MAX_ALT_TEXT_LENGTH = 500;
 const MIN_STEAL_LIMIT = 1;
 const MAX_STEAL_LIMIT = 10;
 const MAX_DEADLINE_WORKING_DAYS = 10;
@@ -286,6 +310,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     name: null,
     version: 0,
     helpers: [],
+    gifts: [],
     turnHolder: null,
     rules: DEFAULT_RULES,
     ruleVersion: 0,
@@ -319,6 +344,15 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
       case "HelperAppointed":
         board = { ...board, helpers: [...board.helpers, event.memberId] };
         break;
+      case "GiftRegistered":
+        board = { ...board, gifts: [...board.gifts, { number: event.number, label: event.label, altText: event.altText }] };
+        break;
+      case "GiftAltTextChanged":
+        board = {
+          ...board,
+          gifts: board.gifts.map((g) => (g.number === event.number ? { ...g, altText: event.altText } : g)),
+        };
+        break;
       case "TurnStarted":
         board = { ...board, turnHolder: event.memberId };
         break;
@@ -329,6 +363,29 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     board = { ...board, version };
   }
   return board;
+}
+
+/**
+ * Every registered gift with the facts the board leaves out: who brought it and where its photo is stored.
+ * For server code only; never send this to a player.
+ */
+export function registeredGifts(history: readonly GameEvent[]): RegisteredGift[] {
+  const gifts = new Map<number, RegisteredGift>();
+  for (const event of history) {
+    if (event.type === "GiftRegistered") {
+      gifts.set(event.number, {
+        number: event.number,
+        label: event.label,
+        altText: event.altText,
+        broughtBy: event.broughtBy,
+        photoKey: event.photoKey,
+      });
+    } else if (event.type === "GiftAltTextChanged") {
+      const gift = gifts.get(event.number);
+      if (gift) gifts.set(event.number, { ...gift, altText: event.altText });
+    }
+  }
+  return [...gifts.values()];
 }
 
 /** Whether the actor may issue this kind of command against this board. */
@@ -378,6 +435,28 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (memberId === "") return { ok: false, reason: "member-required" };
       if (board.helpers.includes(memberId)) return { ok: false, reason: "already-helper" };
       return { ok: true, events: [{ type: "HelperAppointed", memberId, at }] };
+    }
+    case "RegisterGift": {
+      if (!board.created) return { ok: false, reason: "game-not-created" };
+      const broughtBy = command.broughtBy.trim();
+      if (broughtBy === "") return { ok: false, reason: "member-required" };
+      if (command.photoKey.trim() === "") return { ok: false, reason: "photo-required" };
+      const altText = (command.altText ?? "").trim();
+      if ([...altText].length > MAX_ALT_TEXT_LENGTH) return { ok: false, reason: "alt-text-too-long" };
+      const number = board.gifts.length + 1;
+      return {
+        ok: true,
+        events: [{ type: "GiftRegistered", number, label: `Gift ${number}`, broughtBy, photoKey: command.photoKey, altText, at }],
+      };
+    }
+    case "SetGiftAltText": {
+      if (!board.created) return { ok: false, reason: "game-not-created" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      const altText = command.altText.trim();
+      if ([...altText].length > MAX_ALT_TEXT_LENGTH) return { ok: false, reason: "alt-text-too-long" };
+      if (altText === gift.altText) return { ok: false, reason: "no-changes" };
+      return { ok: true, events: [{ type: "GiftAltTextChanged", number: gift.number, altText, at }] };
     }
     case "ConfirmPick": {
       // Picks arrive with the pick flow; until then there is never one to confirm.

@@ -19,6 +19,10 @@ Target: Vercel (free plan) with Neon Postgres (free plan).
 
 6. Deploy. Check `https://<your-app>.vercel.app/api/health`: it should return `{"status":"ok"}`.
 
+## Gift photos
+
+Photos are resized to about 1600 px on the phone and stored privately in the `gift_photos` table (they are deleted with their game). They are served only through signed links that last 15 minutes and only to signed-in members of that game. No extra service or setting is needed; the links are signed with `EMAIL_LOOKUP_KEY`, so changing that key also invalidates links already handed out (the page fetches fresh ones). If photos ever outgrow the database, implement `PhotoStorage` for object storage and swap it in `src/server/production.ts`.
+
 ## Each schema change
 
 Run `npm run db:generate` to create a migration, commit it, then run `npm run db:migrate` against Neon before (or as) the new code goes live.

@@ -59,3 +59,23 @@ export function verifyOptOutToken(keys: EmailKeys, kind: OptOutKind, memberId: s
   const given = Buffer.from(token, "base64url");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
+
+/**
+ * The signature on a gift photo's URL. It binds the game, the gift and the moment the URL stops working, so a
+ * URL cannot be pointed at another gift or kept alive longer. Signing the expiry is what makes the URL short-lived.
+ */
+export function photoUrlSignature(keys: EmailKeys, gameId: string, giftNumber: number, expiresAtMs: number): string {
+  return mac(keys, "photo-url", `${gameId}:${giftNumber}:${expiresAtMs}`).toString("base64url");
+}
+
+export function verifyPhotoUrlSignature(
+  keys: EmailKeys,
+  gameId: string,
+  giftNumber: number,
+  expiresAtMs: number,
+  signature: string,
+): boolean {
+  const expected = mac(keys, "photo-url", `${gameId}:${giftNumber}:${expiresAtMs}`);
+  const given = Buffer.from(signature, "base64url");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
