@@ -7,3 +7,5 @@ next-env.d.ts
 .vercel
 coverage
 .neon
+test-results
+playwright-report
