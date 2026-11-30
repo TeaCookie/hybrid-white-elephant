@@ -11,7 +11,10 @@ export async function expectNoSidewaysScroll(page: Page) {
 
 /** Every visible control (buttons, links, form fields) is at least 44 x 44 CSS px, so it is easy to tap. */
 export async function expectTapTargetsBigEnough(page: Page, minimum = 44) {
-  const controls = page.locator("a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link]");
+  // Skip Next's own dev-mode overlay (<nextjs-portal>), which only exists under `next dev`.
+  const controls = page
+    .locator("body > *:not(nextjs-portal)")
+    .locator("a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link]");
   for (const control of await controls.all()) {
     if (!(await control.isVisible())) continue;
     const box = await control.boundingBox();
