@@ -11,12 +11,10 @@ export async function expectNoSidewaysScroll(page: Page) {
 
 /** Every visible control (buttons, links, form fields) is at least 44 x 44 CSS px, so it is easy to tap. */
 export async function expectTapTargetsBigEnough(page: Page, minimum = 44) {
-  // Skip Next's own dev-mode overlay (<nextjs-portal>), which only exists under `next dev`.
-  const controls = page
-    .locator("body > *:not(nextjs-portal)")
-    .locator("a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link]");
+  const controls = page.locator("a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link]");
   for (const control of await controls.all()) {
     if (!(await control.isVisible())) continue;
+    if (await isNextDevOverlay(control)) continue;
     const box = await control.boundingBox();
     const name = await describe(control);
     expect(box?.width ?? 0, `${name} is too narrow to tap`).toBeGreaterThanOrEqual(minimum);
@@ -26,4 +24,13 @@ export async function expectTapTargetsBigEnough(page: Page, minimum = 44) {
 
 async function describe(control: Locator) {
   return control.evaluate((element) => `<${element.tagName.toLowerCase()}> "${(element.textContent ?? "").trim().slice(0, 40)}"`);
+}
+
+/** Next's own dev-mode overlay (<nextjs-portal>) only exists under `next dev`; it is not part of the app. */
+function isNextDevOverlay(control: Locator) {
+  return control.evaluate((element) => {
+    const root = element.getRootNode();
+    const host = root instanceof ShadowRoot ? root.host : element;
+    return host.tagName.toLowerCase() === "nextjs-portal" || element.closest("nextjs-portal") !== null;
+  });
 }
