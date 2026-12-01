@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { expectNoSidewaysScroll, expectTapTargetsBigEnough } from "./checks";
+import { expectNoSidewaysScroll, expectTapTargetsBigEnough, expectVisibleKeyboardFocus } from "./checks";
 
 test("the home page loads", async ({ page }) => {
   await page.goto("/");
@@ -8,6 +8,7 @@ test("the home page loads", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1, name: "Hybrid White Elephant" })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectTapTargetsBigEnough(page);
+  await expectVisibleKeyboardFocus(page);
 });
 
 test("the app is wired to the throwaway database", async ({ request }) => {

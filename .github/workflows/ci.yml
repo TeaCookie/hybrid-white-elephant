@@ -44,6 +44,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Browser tests (real app, throwaway database, fake adapters)
         run: npm run test:e2e
+        env:
+          E2E_SKIP_BUILD: "1"
       - name: Keep the browser test report when something fails
         if: failure()
         uses: actions/upload-artifact@v4

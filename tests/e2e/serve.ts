@@ -8,6 +8,7 @@ import { createThrowawayDatabase } from "../throwaway-db";
  * which drops the database.
  *
  * E2E_PORT picks the port (default 3100). E2E_DEV=1 serves with `next dev` instead of a production build.
+ * E2E_SKIP_BUILD=1 reuses an existing `.next` build (CI builds once, earlier in the job).
  */
 const port = process.env.E2E_PORT ?? "3100";
 const dev = process.env.E2E_DEV === "1";
@@ -29,7 +30,7 @@ function run(args: string[]) {
   return spawn(process.execPath, ["node_modules/next/dist/bin/next", ...args], { env, stdio: "inherit" });
 }
 
-if (!dev) {
+if (!dev && process.env.E2E_SKIP_BUILD !== "1") {
   const build = run(["build"]);
   const code = await new Promise<number | null>((resolve) => build.on("exit", resolve));
   if (code !== 0) {

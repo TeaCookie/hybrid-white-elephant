@@ -22,6 +22,22 @@ export async function expectTapTargetsBigEnough(page: Page, minimum = 44) {
   }
 }
 
+/** Tabbing through the page, every control that takes focus shows a visible focus indicator (outline or ring). */
+export async function expectVisibleKeyboardFocus(page: Page) {
+  const count = await page.locator("a[href], button, input:not([type=hidden]), select, textarea, [tabindex]").count();
+  for (let i = 0; i < count; i++) {
+    await page.keyboard.press("Tab");
+    const focused = await page.evaluate(() => {
+      const element = document.activeElement;
+      if (!element || element === document.body) return null;
+      const style = getComputedStyle(element);
+      const outlined = style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0;
+      return { name: `<${element.tagName.toLowerCase()}> "${(element.textContent ?? "").trim().slice(0, 40)}"`, visible: outlined || style.boxShadow !== "none" };
+    });
+    if (focused) expect(focused.visible, `${focused.name} has no visible keyboard focus`).toBe(true);
+  }
+}
+
 async function describe(control: Locator) {
   return control.evaluate((element) => `<${element.tagName.toLowerCase()}> "${(element.textContent ?? "").trim().slice(0, 40)}"`);
 }
