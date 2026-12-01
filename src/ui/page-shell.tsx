@@ -1,0 +1,27 @@
+import type { ReactNode } from "react";
+
+/** The role the person is acting as on a screen, or "View only". Shown in the top bar. */
+export function RoleChip({ children, view = false }: { children: ReactNode; view?: boolean }) {
+  return <span className={view ? "we-role we-role-view" : "we-role"}>{children}</span>;
+}
+
+/**
+ * The frame every screen sits in: top bar (brand and an optional role chip), the main content, and an optional
+ * foot (the theme picker goes there). One centred column at every width.
+ */
+export function PageShell({ role, children, footer }: { role?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+  return (
+    <div className="we-shell">
+      <header className="we-bar">
+        <p className="we-brand">White elephant</p>
+        {role}
+      </header>
+      <main className="we-shell-main">{children}</main>
+      {footer ? <footer className="we-shell-foot">{footer}</footer> : null}
+    </div>
+  );
+}
+
+export function Card({ children, className }: { children: ReactNode; className?: string }) {
+  return <section className={className ? `we-card ${className}` : "we-card"}>{children}</section>;
+}

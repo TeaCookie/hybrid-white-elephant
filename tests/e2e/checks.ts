@@ -9,13 +9,16 @@ export async function expectNoSidewaysScroll(page: Page) {
   expect(scrollWidth, "page is wider than the viewport").toBeLessThanOrEqual(clientWidth);
 }
 
-/** Every visible control (buttons, links, form fields) is at least 44 x 44 CSS px, so it is easy to tap. */
+/**
+ * Every visible control (buttons, links, form fields) is at least 44 x 44 CSS px, so it is easy to tap.
+ * A radio button or checkbox inside a label is tapped through its label, so the label's size is what counts.
+ */
 export async function expectTapTargetsBigEnough(page: Page, minimum = 44) {
   const controls = page.locator("a[href], button, input:not([type=hidden]), select, textarea, [role=button], [role=link]");
   for (const control of await controls.all()) {
     if (!(await control.isVisible())) continue;
     if (await isNextDevOverlay(control)) continue;
-    const box = await control.boundingBox();
+    const box = await tapArea(control);
     const name = await describe(control);
     expect(box?.width ?? 0, `${name} is too narrow to tap`).toBeGreaterThanOrEqual(minimum);
     expect(box?.height ?? 0, `${name} is too short to tap`).toBeGreaterThanOrEqual(minimum);
@@ -36,6 +39,12 @@ export async function expectVisibleKeyboardFocus(page: Page) {
     });
     if (focused) expect(focused.visible, `${focused.name} has no visible keyboard focus`).toBe(true);
   }
+}
+
+async function tapArea(control: Locator) {
+  const label = control.locator("xpath=ancestor::label[1]");
+  const isChoice = await control.evaluate((element) => element instanceof HTMLInputElement && (element.type === "radio" || element.type === "checkbox"));
+  return isChoice && (await label.count()) > 0 ? label.boundingBox() : control.boundingBox();
 }
 
 async function describe(control: Locator) {
