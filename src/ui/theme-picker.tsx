@@ -24,7 +24,7 @@ function subscribe(onChange: () => void) {
 /** What is selected, as the head script left it on <html>. Until the browser has hydrated, the server's answer is "random". */
 function currentChoice(): ThemeChoice {
   const value = document.documentElement.getAttribute("data-theme-choice");
-  return value === "cranberry" || value === "frost" || value === "gingerbread" ? value : "random";
+  return THEMES.find((theme) => theme === value) ?? "random";
 }
 
 function applyChoice(choice: ThemeChoice) {
