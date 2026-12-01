@@ -1,3 +1,5 @@
+import { FakeEmailSender } from "@/adapters/fake-email";
+import { FakePhotoStorage } from "@/adapters/fake-photo-storage";
 import { PostgresPhotoStorage } from "@/adapters/postgres-photo-storage";
 import { ResendEmailSender } from "@/adapters/resend-email";
 import { createDb } from "@/db/client";
@@ -32,6 +34,16 @@ function productionEmailKeys(): EmailKeys {
   return { encryptionKey: secretKey("EMAIL_ENCRYPTION_KEY"), lookupKey: secretKey("EMAIL_LOOKUP_KEY") };
 }
 
+/**
+ * Browser tests run the real app with E2E_FAKE_ADAPTERS=1, which swaps email and photo storage for the
+ * in-memory fakes so nothing leaves the machine. It is refused on Vercel so it can never reach a deployment.
+ */
+function useFakeAdapters(): boolean {
+  if (process.env.E2E_FAKE_ADAPTERS !== "1") return false;
+  if (process.env.VERCEL) throw new Error("E2E_FAKE_ADAPTERS must not be set on Vercel");
+  return true;
+}
+
 let cached: Deps | undefined;
 
 /** Dependencies for the deployed app. The database connection is created once per server instance. */
@@ -41,10 +53,11 @@ export function productionDeps(): Deps {
   if (!url) throw new Error("DATABASE_URL is not set");
   // Email and the base URL are read on first use, so the health check needs only DATABASE_URL.
   const { db } = createDb(url);
+  const fakes = useFakeAdapters();
   cached = {
     db,
-    email: { send: (message) => productionEmail().send(message) },
-    photos: new PostgresPhotoStorage(db),
+    email: fakes ? new FakeEmailSender() : { send: (message) => productionEmail().send(message) },
+    photos: fakes ? new FakePhotoStorage() : new PostgresPhotoStorage(db),
     now: () => new Date(),
     get baseUrl() {
       return productionBaseUrl();

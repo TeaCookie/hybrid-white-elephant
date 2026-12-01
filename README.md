@@ -24,11 +24,36 @@ npm run typecheck
 npm run test:engine   # pure engine and fake adapters; no database, fast
 npm run test:http     # handlers against a throwaway Postgres database, with fake email and photo storage
 npm test              # both
+npm run test:e2e      # browser tests against the real app (see below)
 ```
 
 The HTTP tests create and drop their own database. They connect with `TEST_DATABASE_ADMIN_URL`
 (default `postgres://postgres:postgres@localhost:5432/postgres`), which must be allowed to create databases.
 CI runs the same commands against a Postgres 16 service container.
+
+### Browser tests
+
+Playwright drives a real browser against the real app at the two phone widths we support (320 and 390 px).
+`tests/e2e/serve.ts` builds and starts the app with a throwaway migrated database and the fake email and photo
+adapters (`E2E_FAKE_ADAPTERS=1`, refused on Vercel), then drops the database when the run ends. Find controls by
+role and accessible name (`getByRole`), and use the helpers in `tests/e2e/checks.ts` for the no-sideways-scroll,
+44px tap-target and visible-keyboard-focus rules. "Status never shown by colour alone" has no automatic check: each
+screen test should assert the status text or icon by role and name, and reviewers check it by eye.
+
+```bash
+npm install
+npx playwright install chromium   # once; downloads the browser
+npm run test:e2e
+```
+
+It needs the same Postgres as the HTTP tests (`TEST_DATABASE_ADMIN_URL`, default `postgres://postgres:postgres@localhost:5432/postgres`).
+Useful switches:
+
+- `E2E_BROWSER_CHANNEL=chrome` uses the Chrome you already have instead of the downloaded Chromium.
+- `E2E_DEV=1` serves with `next dev` rather than a production build, which starts faster.
+- `E2E_SKIP_BUILD=1` reuses an existing `.next` build (CI does this after its Build step).
+- `E2E_PORT=3200` moves the app off port 3100.
+- `npx playwright test --ui` opens the interactive runner; `npx playwright show-report` opens the last HTML report (CI keeps it when a run fails).
 
 ## Architecture seams
 
