@@ -8,6 +8,14 @@ test.describe("shared checks catch what they claim to", () => {
     await expect(expectTapTargetsBigEnough(page)).rejects.toThrow(/too narrow/);
   });
 
+  test("a small radio button passes only when its label is big enough to tap", async ({ page }) => {
+    await page.setContent(`<label style="display:flex;min-height:48px;min-width:120px"><input type="radio" style="width:20px;height:20px">Frost</label>`);
+    await expectTapTargetsBigEnough(page);
+
+    await page.setContent(`<label style="display:flex;height:24px;width:60px"><input type="radio" style="width:20px;height:20px">Frost</label>`);
+    await expect(expectTapTargetsBigEnough(page)).rejects.toThrow(/too (narrow|short)/);
+  });
+
   test("a wide element fails the no-sideways-scroll check", async ({ page }) => {
     await page.setContent(`<div style="width:2000px">wide</div>`);
     await expect(expectNoSidewaysScroll(page)).rejects.toThrow();
