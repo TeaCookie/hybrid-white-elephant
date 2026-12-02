@@ -384,7 +384,23 @@ function isUniqueViolation(error: unknown): boolean {
   return false;
 }
 
-/** Chooses the signed-in member's display name. Names are unique within a game, ignoring case. */
+/**
+ * Saves a member's display name unless the draw has run: names lock at the draw, because the turn list shows them.
+ * The game's row is locked while this checks, so a name cannot change in the middle of the draw.
+ */
+async function changeDisplayName(deps: Deps, gameId: string, memberId: string, displayName: string): Promise<"changed" | "locked"> {
+  return deps.db.transaction(async (tx) => {
+    await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).for("update");
+    if (deriveBoard(await loadHistory(tx, gameId)).draw) return "locked";
+    await tx
+      .update(members)
+      .set({ displayName, displayNameKey: displayName.normalize("NFKC").toLowerCase() })
+      .where(eq(members.id, memberId));
+    return "changed";
+  });
+}
+
+/** Chooses the signed-in member's display name. Names are unique within a game, ignoring case, and lock at the draw. */
 export async function setDisplayName(deps: Deps, request: Request): Promise<Response> {
   const member = await currentMember(deps, request);
   if (!member) return json({ error: "not-signed-in" }, 401);
@@ -394,10 +410,9 @@ export async function setDisplayName(deps: Deps, request: Request): Promise<Resp
   if (!displayName) return json({ error: "invalid-display-name" }, 422);
 
   try {
-    await deps.db
-      .update(members)
-      .set({ displayName, displayNameKey: displayName.normalize("NFKC").toLowerCase() })
-      .where(eq(members.id, member.id));
+    if ((await changeDisplayName(deps, member.gameId, member.id, displayName)) === "locked") {
+      return json({ error: "names-locked" }, 409);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) return json({ error: "display-name-taken" }, 409);
     throw error;
@@ -429,10 +444,9 @@ export async function renameMember(
   if (!displayName) return json({ error: "invalid-display-name" }, 422);
 
   try {
-    await deps.db
-      .update(members)
-      .set({ displayName, displayNameKey: displayName.normalize("NFKC").toLowerCase() })
-      .where(eq(members.id, memberId));
+    if ((await changeDisplayName(deps, gameId, memberId, displayName)) === "locked") {
+      return json({ error: "names-locked" }, 409);
+    }
   } catch (error) {
     if (isUniqueViolation(error)) return json({ error: "display-name-taken" }, 409);
     throw error;

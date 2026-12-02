@@ -19,7 +19,7 @@ type Access = Actor;
  * Who is asking about a game, from either session: the host who owns it, or a member of it. Anyone else gets 401 when
  * signed out and 404 otherwise, so another game looks the same as one that does not exist.
  */
-async function accessTo(deps: Deps, request: Request, gameId: string, activeOnly: boolean): Promise<Access | Response> {
+export async function accessTo(deps: Deps, request: Request, gameId: string, activeOnly: boolean): Promise<Access | Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const [host, member] = await Promise.all([currentHost(deps, request), currentMember(deps, request)]);
   if (!host && !member) return json({ error: "not-signed-in" }, 401);
@@ -45,9 +45,16 @@ async function staffAccess(deps: Deps, request: Request, gameId: string, activeO
   return access.role === "player" ? json({ error: "not-permitted" }, 403) : access;
 }
 
-/** What every member may see of a gift: its label, its alt text and a 15-minute link to its photo. Never who brought it. */
-function giftView(deps: Deps, gameId: string, gift: { number: number; label: string; altText: string }) {
-  const expires = deps.now().getTime() + PHOTO_URL_MS;
+/**
+ * What every member may see of a gift: its label, its alt text and a 15-minute link to its photo. Never who brought it.
+ * `expires` is when the photo link stops working; it defaults to 15 minutes from now.
+ */
+export function giftView(
+  deps: Deps,
+  gameId: string,
+  gift: { number: number; label: string; altText: string },
+  expires = deps.now().getTime() + PHOTO_URL_MS,
+) {
   const sig = photoUrlSignature(deps.emailKeys, gameId, gift.number, expires);
   return {
     number: gift.number,

@@ -4,6 +4,18 @@ export const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 /** How long a signed photo URL works. */
 export const PHOTO_URL_MS = 15 * 60 * 1000;
 
+/** Dashboard photo links change only this often, so a phone that polls every few seconds keeps its cached photos. */
+const STABLE_LINK_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * When a photo link handed out at `nowMs` expires, for screens that poll: the same moment for everyone within a
+ * five-minute window, so the link stays the same from one poll to the next. A link lasts between 10 and 15 minutes,
+ * never longer than `PHOTO_URL_MS`.
+ */
+export function stablePhotoExpiry(nowMs: number): number {
+  return (Math.floor(nowMs / STABLE_LINK_WINDOW_MS) + 1) * STABLE_LINK_WINDOW_MS + (PHOTO_URL_MS - STABLE_LINK_WINDOW_MS);
+}
+
 export type PhotoType = "image/jpeg" | "image/webp";
 
 const startsWith = (bytes: Uint8Array, offset: number, text: string) =>

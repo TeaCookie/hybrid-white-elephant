@@ -74,7 +74,13 @@ export type Command =
   | { type: "ConfirmPick" }
   /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
   | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
-  | { type: "SetGiftAltText"; giftNumber: number; altText: string };
+  | { type: "SetGiftAltText"; giftNumber: number; altText: string }
+  /**
+   * Runs the seeded shuffle that sets the turn order. `players` are the members who take turns, in any order: the
+   * engine sorts them first, so the same seed and the same players always give the same result.
+   * `overrideShortGifts` is the host knowingly drawing with fewer gifts than players.
+   */
+  | { type: "RunDraw"; seed: string; players: string[]; overrideShortGifts?: boolean };
 
 export type CommandType = Command["type"];
 
@@ -87,7 +93,12 @@ export type GameEvent =
   /** `broughtBy` and `photoKey` stay in the log: the board players see never carries them. */
   | { type: "GiftRegistered"; number: number; label: string; broughtBy: string; photoKey: string; altText: string; at: string }
   | { type: "GiftAltTextChanged"; number: number; altText: string; at: string }
-  /** Emitted by the turn flow added with the draw; the engine core only reads it. */
+  /**
+   * The draw. `order` is the permanent draw order: index 0 is draw position 1. `overridden` records that the host
+   * drew knowing there were fewer gifts than players.
+   */
+  | { type: "DrawRun"; seed: string; order: string[]; overridden: boolean; at: string }
+  /** Emitted by the draw for the first player; later turns come from the turn flow. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
   | { type: "LastRegularTurnStarted"; memberId: string; at: string };
@@ -109,6 +120,12 @@ export type BoardGift = { number: number; label: string; altText: string };
 /** A gift with the facts only server code may read: who brought it and where its photo is stored. */
 export type RegisteredGift = BoardGift & { broughtBy: string; photoKey: string };
 
+/**
+ * The result of the draw. `order` lists the players by draw position (index 0 is position 1) and never changes once
+ * set, even if a player is later pushed to the end of the turn order.
+ */
+export type Draw = { seed: string; order: string[]; overridden: boolean };
+
 export type Board = {
   created: boolean;
   name: string | null;
@@ -117,6 +134,8 @@ export type Board = {
   helpers: string[];
   /** Registered gifts in the order they were registered. */
   gifts: BoardGift[];
+  /** The draw, or null until the host has run it. */
+  draw: Draw | null;
   /** The member whose turn it is, or null when no turn is under way. */
   turnHolder: string | null;
   /** The rules in force now. Visible to everyone from the start, the final-swap percentage included. */
@@ -143,6 +162,12 @@ export type Rejection =
   | "self-oversight"
   | "no-changes"
   | "final-swap-frozen"
+  | "already-drawn"
+  | "seed-required"
+  | "seed-too-long"
+  | "no-players"
+  | "duplicate-players"
+  | "fewer-gifts-than-players"
   | "name-too-long"
   | "unknown-rule"
   | "invalid-rules"
@@ -183,6 +208,7 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
   RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
   SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
+  RunDraw: { roles: { host: true, helper: false, player: false }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -191,6 +217,7 @@ const TIME_OF_DAY = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 const MAX_NAME_LENGTH = 100;
 export const MAX_ALT_TEXT_LENGTH = 500;
+export const MAX_SEED_LENGTH = 100;
 const MIN_STEAL_LIMIT = 1;
 const MAX_STEAL_LIMIT = 10;
 const MAX_DEADLINE_WORKING_DAYS = 10;
@@ -302,6 +329,45 @@ export function rulesInForce(board: Board, boardVersion: number): Rules {
   return found ?? board.ruleVersions[0]?.rules ?? DEFAULT_RULES;
 }
 
+// --- The seeded shuffle -----------------------------------------------------
+
+/** Turns the seed text into a 32-bit number (the xmur3 string hash). */
+function hashSeed(seed: string): number {
+  let h = 1779033703 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** A small seeded random number generator (mulberry32): the same start gives the same numbers in [0, 1). */
+function seededRandom(start: number): () => number {
+  let a = start;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * A Fisher-Yates shuffle driven only by the seed. The seed is shown to everyone, so this must never change:
+ * a different algorithm would give a different order for a seed that people have already seen.
+ */
+export function shuffleWithSeed<T>(items: readonly T[], seed: string): T[] {
+  const result = [...items];
+  const next = seededRandom(hashSeed(seed));
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [result[i], result[j]] = [result[j]!, result[i]!];
+  }
+  return result;
+}
+
 // --- Board ------------------------------------------------------------------
 
 export function deriveBoard(history: readonly GameEvent[]): Board {
@@ -311,6 +377,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     version: 0,
     helpers: [],
     gifts: [],
+    draw: null,
     turnHolder: null,
     rules: DEFAULT_RULES,
     ruleVersion: 0,
@@ -352,6 +419,9 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           ...board,
           gifts: board.gifts.map((g) => (g.number === event.number ? { ...g, altText: event.altText } : g)),
         };
+        break;
+      case "DrawRun":
+        board = { ...board, draw: { seed: event.seed, order: event.order, overridden: event.overridden } };
         break;
       case "TurnStarted":
         board = { ...board, turnHolder: event.memberId };
@@ -457,6 +527,28 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if ([...altText].length > MAX_ALT_TEXT_LENGTH) return { ok: false, reason: "alt-text-too-long" };
       if (altText === gift.altText) return { ok: false, reason: "no-changes" };
       return { ok: true, events: [{ type: "GiftAltTextChanged", number: gift.number, altText, at }] };
+    }
+    case "RunDraw": {
+      if (!board.created) return { ok: false, reason: "game-not-created" };
+      const seed = command.seed.trim();
+      if (seed === "") return { ok: false, reason: "seed-required" };
+      if ([...seed].length > MAX_SEED_LENGTH) return { ok: false, reason: "seed-too-long" };
+      if (command.players.length === 0) return { ok: false, reason: "no-players" };
+      if (new Set(command.players).size !== command.players.length) return { ok: false, reason: "duplicate-players" };
+      if (board.draw) return { ok: false, reason: "already-drawn" };
+
+      // Spare gifts are fine. Fewer gifts than players needs the host's say-so, and only then is it recorded as an override.
+      const fewerGiftsThanPlayers = board.gifts.length < command.players.length;
+      if (fewerGiftsThanPlayers && !command.overrideShortGifts) return { ok: false, reason: "fewer-gifts-than-players" };
+
+      const order = shuffleWithSeed([...command.players].sort(), seed);
+      return {
+        ok: true,
+        events: [
+          { type: "DrawRun", seed, order, overridden: fewerGiftsThanPlayers, at },
+          { type: "TurnStarted", memberId: order[0]!, at },
+        ],
+      };
     }
     case "ConfirmPick": {
       // Picks arrive with the pick flow; until then there is never one to confirm.
