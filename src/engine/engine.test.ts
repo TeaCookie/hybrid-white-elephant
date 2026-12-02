@@ -192,6 +192,7 @@ describe("engine: board derived from the event log", () => {
       version: 0,
       helpers: [],
       gifts: [],
+      draw: null,
       turnHolder: null,
       rules: DEFAULT_RULES,
       ruleVersion: 0,
@@ -207,6 +208,7 @@ describe("engine: board derived from the event log", () => {
       version: 1,
       helpers: [],
       gifts: [],
+      draw: null,
       turnHolder: null,
       rules: DEFAULT_RULES,
       ruleVersion: 1,
@@ -222,6 +224,7 @@ describe("engine: board derived from the event log", () => {
       version: 3,
       helpers: ["helper-1"],
       gifts: [],
+      draw: null,
       turnHolder: "player-2",
       rules: DEFAULT_RULES,
       ruleVersion: 1,
@@ -460,6 +463,7 @@ describe("engine: permission table", () => {
     UpdateRules: { type: "UpdateRules", changes: { stealLimit: 2 } },
     RegisterGift: { type: "RegisterGift", broughtBy: "player-2", photoKey: "photo-1" },
     SetGiftAltText: { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" },
+    RunDraw: { type: "RunDraw", seed: "any-seed", players: ["player-2"] },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -470,6 +474,7 @@ describe("engine: permission table", () => {
     UpdateRules: { host: true, helper: false, player: false },
     RegisterGift: { host: true, helper: true, player: false },
     SetGiftAltText: { host: true, helper: true, player: false },
+    RunDraw: { host: true, helper: false, player: false },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };
@@ -667,6 +672,147 @@ describe("engine: gift alt text", () => {
 
   it("is refused to players", () => {
     expect(run(setAlt("x"), player, registered)).toEqual({ ok: false, reason: "not-permitted" });
+  });
+});
+
+describe("engine: the draw", () => {
+  const players = ["p-ann", "p-bo", "p-cy", "p-di", "p-ed", "p-flo"];
+
+  /** A game with `n` gifts registered and nobody's turn under way. */
+  function gameWithGifts(n: number): GameEvent[] {
+    const gifts: GameEvent[] = Array.from({ length: n }, (_, i) => ({
+      type: "GiftRegistered",
+      number: i + 1,
+      label: `Gift ${i + 1}`,
+      broughtBy: players[i % players.length]!,
+      photoKey: `photo-${i + 1}`,
+      altText: "",
+      at,
+    }));
+    return [created, ...gifts];
+  }
+
+  function draw(seed: string, who: readonly string[] = players, extra: { overrideShortGifts?: boolean } = {}, history = gameWithGifts(players.length)) {
+    return run({ type: "RunDraw", seed, players: [...who], ...extra }, host, history);
+  }
+
+  it("shuffles the players into a turn order, records the seed, and starts the first player's turn", () => {
+    const result = draw("sleigh-bells");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const [drawn, first] = result.events;
+    expect(drawn).toMatchObject({ type: "DrawRun", seed: "sleigh-bells", overridden: false, at });
+    if (drawn?.type !== "DrawRun") throw new Error("expected DrawRun first");
+    expect([...drawn.order].sort()).toEqual([...players].sort());
+    expect(first).toEqual({ type: "TurnStarted", memberId: drawn.order[0], at });
+
+    const board = deriveBoard([...gameWithGifts(players.length), ...result.events]);
+    expect(board.draw).toEqual({ seed: "sleigh-bells", order: drawn.order, overridden: false });
+    expect(board.turnHolder).toBe(drawn.order[0]);
+  });
+
+  function orderFor(seed: string, who: readonly string[] = players): string[] {
+    const result = draw(seed, who);
+    if (!result.ok || result.events[0]?.type !== "DrawRun") throw new Error("expected a draw");
+    return result.events[0].order;
+  }
+
+  // These pass from the first cycle on, because the shuffle had to be deterministic to work at all.
+  it("gives the same order for the same seed, however the players are listed", () => {
+    expect(orderFor("sleigh-bells")).toEqual(orderFor("sleigh-bells"));
+    expect(orderFor("sleigh-bells", [...players].reverse())).toEqual(orderFor("sleigh-bells"));
+  });
+
+  it("gives different orders for different seeds", () => {
+    const orders = new Set(["a", "b", "c", "d", "e"].map((seed) => orderFor(seed).join(",")));
+    expect(orders.size).toBeGreaterThan(1);
+  });
+
+  it("keeps one seed's order fixed over time, because the seed is shown to everyone and may be checked later", () => {
+    // A pinned example: if the shuffle ever changes, every order people have already verified would change too.
+    expect(orderFor("sleigh-bells")).toEqual(["p-bo", "p-cy", "p-ed", "p-di", "p-ann", "p-flo"]);
+  });
+
+  describe("gifts versus players", () => {
+    it("is blocked when there are fewer gifts than players", () => {
+      expect(draw("s", players, {}, gameWithGifts(players.length - 1))).toEqual({
+        ok: false,
+        reason: "fewer-gifts-than-players",
+      });
+      expect(draw("s", players, {}, gameWithGifts(0))).toEqual({ ok: false, reason: "fewer-gifts-than-players" });
+    });
+
+    it("goes ahead when the host knowingly overrides, and records that they did", () => {
+      const result = draw("s", players, { overrideShortGifts: true }, gameWithGifts(players.length - 1));
+      expect(result).toMatchObject({ ok: true, events: [{ type: "DrawRun", overridden: true }, { type: "TurnStarted" }] });
+    });
+
+    it("is fine with spare gifts, and does not call that an override even if the host ticked the box", () => {
+      const spare = gameWithGifts(players.length + 3);
+      expect(draw("s", players, {}, spare)).toMatchObject({ ok: true, events: [{ type: "DrawRun", overridden: false }, { type: "TurnStarted" }] });
+      expect(draw("s", players, { overrideShortGifts: true }, spare)).toMatchObject({ ok: true, events: [{ overridden: false }, { type: "TurnStarted" }] });
+    });
+  });
+
+  describe("what the draw refuses", () => {
+    it("refuses a game that does not exist yet", () => {
+      expect(draw("s", players, {}, [])).toEqual({ ok: false, reason: "game-not-created" });
+    });
+
+    it("refuses a draw with nobody to draw", () => {
+      expect(draw("s", [])).toEqual({ ok: false, reason: "no-players" });
+    });
+
+    it("refuses a blank seed", () => {
+      expect(draw("   ")).toEqual({ ok: false, reason: "seed-required" });
+      expect(draw("")).toEqual({ ok: false, reason: "seed-required" });
+    });
+
+    it("refuses a player listed twice, which would give one person two turns", () => {
+      expect(draw("s", ["p-ann", "p-bo", "p-ann"], {}, gameWithGifts(3))).toEqual({ ok: false, reason: "duplicate-players" });
+    });
+
+    it("refuses a second draw: the first one stands", () => {
+      const first = draw("first");
+      if (!first.ok) throw new Error("expected the first draw to work");
+      const history = [...gameWithGifts(players.length), ...first.events];
+      expect(run({ type: "RunDraw", seed: "second", players }, host, history)).toEqual({ ok: false, reason: "already-drawn" });
+    });
+
+    it("refuses a draw based on an old version of the game", () => {
+      const result = run({ type: "RunDraw", seed: "s", players }, host, gameWithGifts(players.length), 0);
+      expect(result).toMatchObject({ ok: false, reason: "stale-version" });
+    });
+
+    it("refuses a seed too long to show on a phone", () => {
+      expect(draw("x".repeat(101))).toEqual({ ok: false, reason: "seed-too-long" });
+      expect(draw("x".repeat(100))).toMatchObject({ ok: true });
+    });
+
+    it("trims the seed it records", () => {
+      expect(draw("  sleigh-bells  ")).toMatchObject({ ok: true, events: [{ type: "DrawRun", seed: "sleigh-bells" }, { type: "TurnStarted" }] });
+      expect(orderFor("  sleigh-bells  ")).toEqual(orderFor("sleigh-bells"));
+    });
+  });
+
+  describe("draw positions", () => {
+    it("never change afterwards, whatever turns follow", () => {
+      const first = draw("sleigh-bells");
+      if (!first.ok) throw new Error("expected the draw to work");
+      const afterDraw = [...gameWithGifts(players.length), ...first.events];
+      const original = deriveBoard(afterDraw).draw?.order;
+      expect(original).toHaveLength(players.length);
+
+      const later: GameEvent[] = [
+        ...afterDraw,
+        { type: "TurnStarted", memberId: "p-flo", at },
+        { type: "TurnStarted", memberId: "p-ann", at },
+        { type: "LastRegularTurnStarted", memberId: "p-bo", at },
+      ];
+      expect(deriveBoard(later).draw?.order).toEqual(original);
+      expect(deriveBoard(later).turnHolder).toBe("p-bo");
+    });
   });
 });
 
