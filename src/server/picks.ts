@@ -72,8 +72,12 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
  * confirmer was looking at and the photo of the opened gift.
  */
 export async function confirmPick(deps: Deps, request: Request, gameId: string): Promise<Response> {
-  const access = await staffAccess(deps, request, gameId, true);
-  if (access instanceof Response) return access;
+  const staff = await staffAccess(deps, request, gameId, true);
+  if (staff instanceof Response) return staff;
+  // A host who is also playing holds a seat in this game too. Their turn belongs to that seat, not to their host
+  // account, so confirm as the seat; otherwise they could confirm their own pick.
+  const seat = staff.role === "host" ? await currentMember(deps, request) : null;
+  const access: Actor = seat && seat.gameId === gameId ? { ...staff, memberId: seat.id } : staff;
 
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > MAX_BODY_BYTES) return json({ error: "photo-too-large" }, 413);

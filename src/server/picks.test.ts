@@ -450,6 +450,23 @@ describe("who may confirm a pick", () => {
     expect((await confirm(cy.cookie, { placeholder: true, photo: null })).status).toBe(200);
   });
 
+  it("never lets the host confirm their own pick when they are also playing, signed in as both", async () => {
+    await startGame();
+    const first = order[0]!;
+    expect((await pick(first, 1)).status).toBe(200);
+    const before = await dashboard();
+    // One browser holding the host's session and the player's seat, as when the host plays too.
+    const hostAndPlayer = `${hostCookie}; ${first.cookie}`;
+
+    const own = await confirm(hostAndPlayer, { placeholder: true, photo: null });
+
+    expect(own.status).toBe(422);
+    expect(await own.json()).toEqual({ error: "self-oversight" });
+    expect(await dashboard()).toEqual(before);
+    // The same host, not signed in to that seat, can still confirm it.
+    expect((await confirm(hostCookie, { placeholder: true, photo: null })).status).toBe(200);
+  });
+
   it("refuses a second confirmation of the same pick from a stale screen, and returns the latest dashboard", async () => {
     await startGame();
     const [first, second] = order as [Seat, Seat, Seat];
