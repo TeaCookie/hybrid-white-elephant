@@ -34,11 +34,11 @@ export type Rules = {
   stealLimit: number;
   /** Whether a player who was just stolen from may immediately steal the same gift back. */
   immediateStealBack: boolean;
-  /** Whether a player may steal again from someone they have already stolen from. */
+  /** Whether a player may steal from the same person twice in a row: their previous steal and this one. */
   repeatStealFromSamePerson: boolean;
   /** The most steals in one chain of turns, or null for no cap. */
   maxStealsPerChain: number | null;
-  /** Whether a gift can be locked early. */
+  /** Whether a gift can be locked early. Stored with the rules, but nothing enforces it yet. */
   earlyLocking: boolean;
   /** The share of players, by original draw position, offered the final swap. 0 disables it. */
   finalSwapPercent: number;
@@ -78,6 +78,8 @@ export type Command =
   | { type: "ConfirmPick"; photoKey: string | null }
   /** The turn holder chooses an unopened gift. It stays pending until a helper or the host confirms it. */
   | { type: "PickGift"; giftNumber: number }
+  /** The turn holder takes an opened, unlocked gift from the player who holds it. It completes at once. */
+  | { type: "StealGift"; giftNumber: number }
   /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
   | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
   | { type: "SetGiftAltText"; giftNumber: number; altText: string }
@@ -108,6 +110,11 @@ export type GameEvent =
   | { type: "GiftPicked"; memberId: string; giftNumber: number; at: string }
   /** The pending pick was opened and confirmed by someone other than the picker. The gift now belongs to the picker. */
   | { type: "PickConfirmed"; memberId: string; giftNumber: number; confirmedBy: string; photoKey: string | null; at: string }
+  /**
+   * A gift passed from `fromMemberId` to `memberId`, and `fromMemberId` acts next. `locked` records whether this steal
+   * locked the gift under the rules in force at the time, so a later rule change never re-reads it.
+   */
+  | { type: "GiftStolen"; memberId: string; fromMemberId: string; giftNumber: number; locked: boolean; at: string }
   /** Emitted by the draw for the first player; later turns come from the turn flow. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
@@ -135,6 +142,10 @@ export type BoardGift = {
   opened: boolean;
   /** The member holding the gift, or null while it is unopened. */
   holder: string | null;
+  /** How many times the gift has been stolen. */
+  stealCount: number;
+  /** True once a steal reached the steal limit: the gift can no longer be stolen. */
+  locked: boolean;
   /** True when the gift was opened with a placeholder and its photo has not been added yet. */
   photoToFollow: boolean;
 };
@@ -151,6 +162,15 @@ export type Draw = { seed: string; order: string[]; overridden: boolean };
 /** A player's choice of an unopened gift, not yet opened and confirmed by a helper or the host. */
 export type PendingPick = { memberId: string; giftNumber: number };
 
+/** One completed steal: `memberId` took the gift from `fromMemberId`. */
+export type Steal = { memberId: string; fromMemberId: string; giftNumber: number };
+
+/**
+ * A regular turn and the steals that follow from it. `startedBy` is the player whose regular turn began it; the draw
+ * order resumes after them once someone in the chain opens a gift.
+ */
+export type Chain = { startedBy: string; steals: Steal[] };
+
 export type Board = {
   created: boolean;
   name: string | null;
@@ -165,6 +185,10 @@ export type Board = {
   turnHolder: string | null;
   /** The pick waiting to be opened and confirmed, or null when there is none. */
   pendingPick: PendingPick | null;
+  /** The chain under way, or null when no turn is. */
+  chain: Chain | null;
+  /** Whom each player took from in their most recent steal, by the thief's member id. */
+  lastStolenFrom: Record<string, string>;
   /** When the current turn started, or null when no turn is under way. A pick does not restart it. */
   turnStartedAt: string | null;
   /**
@@ -182,19 +206,35 @@ export type Board = {
   finalSwapFrozen: boolean;
 };
 
+/** Why a steal of an opened gift is against the locks or the rules. */
+export type StealBlock = "gift-locked" | "steal-back-not-allowed" | "repeat-steal-not-allowed" | "chain-limit-reached";
+
+export type StealRejection = StealBlock | "not-your-turn" | "pick-already-pending" | "unknown-gift" | "gift-not-opened" | "own-gift";
+
+/** What a player is told when a steal is refused. */
+export const STEAL_REJECTION_MESSAGES: Record<StealRejection, string> = {
+  "not-your-turn": "It isn't your turn.",
+  "pick-already-pending": "Your pick is waiting to be opened, so you can't steal now.",
+  "unknown-gift": "That gift isn't in this game.",
+  "gift-not-opened": "This gift hasn't been opened yet, so it can't be stolen. You can pick it instead.",
+  "own-gift": "You already hold this gift.",
+  "gift-locked": "This gift is locked: it reached the steal limit, so it can't be stolen again.",
+  "steal-back-not-allowed": "You can't steal this gift straight back from the player who just took it from you.",
+  "repeat-steal-not-allowed": "You can't steal from the same player twice in a row.",
+  "chain-limit-reached": "This turn has reached its limit of steals. Pick an unopened gift instead.",
+};
+
 export type Rejection =
+  | StealRejection
   | "name-required"
   | "already-created"
   | "game-not-created"
   | "member-required"
   | "already-helper"
   | "no-pending-pick"
-  | "not-your-turn"
-  | "pick-already-pending"
   | "gift-already-opened"
   | "photo-required"
   | "alt-text-too-long"
-  | "unknown-gift"
   | "not-permitted"
   | "self-oversight"
   | "no-changes"
@@ -244,6 +284,7 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   ConfirmPick: { roles: { host: true, helper: true, player: false }, oversight: true },
   // Anyone can hold a turn, a helper or the host included, so every role may pick; whose turn it is gets checked in decide.
   PickGift: { roles: { host: true, helper: true, player: true }, oversight: false },
+  StealGift: { roles: { host: true, helper: true, player: true }, oversight: false },
   // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
   RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
   SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
@@ -419,6 +460,8 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     draw: null,
     turnHolder: null,
     pendingPick: null,
+    chain: null,
+    lastStolenFrom: {},
     turnStartedAt: null,
     turnClockRunning: false,
     rules: DEFAULT_RULES,
@@ -458,7 +501,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           ...board,
           gifts: [
             ...board.gifts,
-            { number: event.number, label: event.label, altText: event.altText, opened: false, holder: null, photoToFollow: false },
+            { number: event.number, label: event.label, altText: event.altText, opened: false, holder: null, stealCount: 0, locked: false, photoToFollow: false },
           ],
         };
         break;
@@ -481,14 +524,28 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, holder: event.memberId, photoToFollow: event.photoKey === null } : g)),
         };
         break;
+      case "GiftStolen": {
+        const steal: Steal = { memberId: event.memberId, fromMemberId: event.fromMemberId, giftNumber: event.giftNumber };
+        board = {
+          ...board,
+          gifts: board.gifts.map((g) =>
+            g.number === event.giftNumber ? { ...g, holder: event.memberId, stealCount: g.stealCount + 1, locked: event.locked } : g,
+          ),
+          chain: { startedBy: board.chain?.startedBy ?? event.memberId, steals: [...(board.chain?.steals ?? []), steal] },
+          lastStolenFrom: { ...board.lastStolenFrom, [event.memberId]: event.fromMemberId },
+          turnHolder: event.fromMemberId,
+          turnStartedAt: event.at,
+        };
+        break;
+      }
       case "TurnStarted":
-        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at };
+        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at, chain: { startedBy: event.memberId, steals: [] } };
         break;
       case "RegularTurnsEnded":
-        board = { ...board, turnHolder: null, turnStartedAt: null };
+        board = { ...board, turnHolder: null, turnStartedAt: null, chain: null };
         break;
       case "LastRegularTurnStarted":
-        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at, finalSwapFrozen: true };
+        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at, chain: { startedBy: event.memberId, steals: [] }, finalSwapFrozen: true };
         break;
     }
     board = { ...board, version, turnClockRunning: board.turnHolder !== null && board.pendingPick === null };
@@ -529,6 +586,22 @@ export function openedGiftPhotos(history: readonly GameEvent[]): Map<number, str
     if (event.type === "PickConfirmed" && event.photoKey !== null) photos.set(event.giftNumber, event.photoKey);
   }
   return photos;
+}
+
+/**
+ * Why the turn holder may not steal this opened gift, which someone else holds, under the rules in force now; null when
+ * they may. Earlier steals are facts these rules are checked against; a lock is only ever what a steal recorded.
+ */
+export function stealBlock(board: Board, gift: BoardGift): StealBlock | null {
+  const thief = board.turnHolder;
+  if (gift.locked) return "gift-locked";
+  const steals = board.chain?.steals ?? [];
+  const last = steals.at(-1);
+  const takingBack = last?.fromMemberId === thief && last?.giftNumber === gift.number;
+  if (takingBack && !board.rules.immediateStealBack) return "steal-back-not-allowed";
+  if (thief && gift.holder === board.lastStolenFrom[thief] && !board.rules.repeatStealFromSamePerson) return "repeat-steal-not-allowed";
+  if (board.rules.maxStealsPerChain !== null && steals.length >= board.rules.maxStealsPerChain) return "chain-limit-reached";
+  return null;
 }
 
 /** Whether the actor may issue this kind of command against this board. */
@@ -631,6 +704,21 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (gift.opened) return { ok: false, reason: "gift-already-opened" };
       return { ok: true, events: [{ type: "GiftPicked", memberId: actor.memberId, giftNumber: command.giftNumber, at }] };
     }
+    case "StealGift": {
+      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (!gift.opened || gift.holder === null) return { ok: false, reason: "gift-not-opened" };
+      if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
+      const blocked = stealBlock(board, gift);
+      if (blocked) return { ok: false, reason: blocked };
+      const locked = gift.stealCount + 1 >= board.rules.stealLimit;
+      return {
+        ok: true,
+        events: [{ type: "GiftStolen", memberId: actor.memberId, fromMemberId: gift.holder, giftNumber: gift.number, locked, at }],
+      };
+    }
     case "ConfirmPick": {
       const pick = board.pendingPick;
       if (!pick) return { ok: false, reason: "no-pending-pick" };
@@ -639,7 +727,8 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       ];
       // The next turn starts here, at confirmation, and not when the pick was made.
       const order = board.draw?.order ?? [];
-      const nextIndex = order.indexOf(pick.memberId) + 1;
+      // After a chain of steals the order resumes after the player whose regular turn began it, not after the picker.
+      const nextIndex = order.indexOf(board.chain?.startedBy ?? pick.memberId) + 1;
       const next = order[nextIndex];
       if (next === undefined) events.push({ type: "RegularTurnsEnded", at });
       else if (nextIndex === order.length - 1) events.push({ type: "LastRegularTurnStarted", memberId: next, at });

@@ -1,4 +1,4 @@
-import { deriveBoard, type Board } from "@/engine";
+import { deriveBoard, stealBlock, STEAL_REJECTION_MESSAGES, type Board, type BoardGift } from "@/engine";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
@@ -7,9 +7,20 @@ import { loadHistory } from "./handlers";
 import { json } from "./http";
 
 /**
+ * Whether the player who is up could steal this gift now, and if not, why, in plain language. Null when there is nothing
+ * to steal: the gift is unopened or already theirs, or nobody is free to act because there is no turn or a pick waits.
+ */
+function stealView(board: Board, gift: BoardGift) {
+  if (!board.turnHolder || board.pendingPick || !gift.holder || gift.holder === board.turnHolder) return null;
+  const reason = stealBlock(board, gift);
+  return reason ? { allowed: false, reason, message: STEAL_REJECTION_MESSAGES[reason] } : { allowed: true };
+}
+
+/**
  * The dashboard of one game as every member (and the host) sees it: who is up now, the turn list in draw order, the
  * seed, and every gift with its photo, label, alt text, whether it is opened, who holds it, whether a pick of it is
- * pending and whether it is locked. It never carries who brought a gift, where a photo is stored or anyone's email
+ * pending, how often it has been stolen, whether it is locked and whether the player who is up may steal it (with the
+ * reason if not). It never carries who brought a gift, where a photo is stored or anyone's email
  * address. Built from a board and the seats' names, so the same view can come back with an accepted action or with a
  * stale one.
  */
@@ -39,14 +50,16 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
       photoToFollow: gift.photoToFollow,
       // The photo taken when the gift was opened: none until then, and none while it is still to follow.
       openedPhotoUrl: gift.opened && !gift.photoToFollow ? openedPhotoView(deps, gameId, gift.number, expires) : null,
-      locked: false,
+      stealCount: gift.stealCount,
+      locked: gift.locked,
+      steal: stealView(board, gift),
     })),
   };
 }
 
 /**
  * The read-only dashboard for one game. Screens poll this every 15 to 30 seconds, so it is never cached and its photo
- * links stay the same between polls. Nothing can be stolen or locked yet, so no gift is ever locked.
+ * links stay the same between polls.
  */
 export async function getDashboard(deps: Deps, request: Request, gameId: string): Promise<Response> {
   const access = await accessTo(deps, request, gameId, false);

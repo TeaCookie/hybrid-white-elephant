@@ -196,6 +196,8 @@ describe("engine: board derived from the event log", () => {
       draw: null,
       turnHolder: null,
       pendingPick: null,
+      chain: null,
+      lastStolenFrom: {},
       turnStartedAt: null,
       turnClockRunning: false,
       rules: DEFAULT_RULES,
@@ -215,6 +217,8 @@ describe("engine: board derived from the event log", () => {
       draw: null,
       turnHolder: null,
       pendingPick: null,
+      chain: null,
+      lastStolenFrom: {},
       turnStartedAt: null,
       turnClockRunning: false,
       rules: DEFAULT_RULES,
@@ -234,6 +238,8 @@ describe("engine: board derived from the event log", () => {
       draw: null,
       turnHolder: "player-2",
       pendingPick: null,
+      chain: { startedBy: "player-2", steals: [] },
+      lastStolenFrom: {},
       turnStartedAt: at,
       turnClockRunning: true,
       rules: DEFAULT_RULES,
@@ -471,6 +477,7 @@ describe("engine: permission table", () => {
     AppointHelper: appointHelper2,
     ConfirmPick: { type: "ConfirmPick", photoKey: null },
     PickGift: { type: "PickGift", giftNumber: 1 },
+    StealGift: { type: "StealGift", giftNumber: 1 },
     UpdateRules: { type: "UpdateRules", changes: { stealLimit: 2 } },
     RegisterGift: { type: "RegisterGift", broughtBy: "player-2", photoKey: "photo-1" },
     SetGiftAltText: { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" },
@@ -483,6 +490,7 @@ describe("engine: permission table", () => {
     AppointHelper: { host: true, helper: false, player: false },
     ConfirmPick: { host: true, helper: true, player: false },
     PickGift: { host: true, helper: true, player: true },
+    StealGift: { host: true, helper: true, player: true },
     UpdateRules: { host: true, helper: false, player: false },
     RegisterGift: { host: true, helper: true, player: false },
     SetGiftAltText: { host: true, helper: true, player: false },
@@ -593,7 +601,7 @@ describe("engine: registering gifts", () => {
 
   it("starts with no alt text when none is given", () => {
     const board = deriveBoard(play([created], register("photo-a")));
-    expect(board.gifts).toEqual([{ number: 1, label: "Gift 1", altText: "", opened: false, holder: null, photoToFollow: false }]);
+    expect(board.gifts).toEqual([{ number: 1, label: "Gift 1", altText: "", opened: false, holder: null, stealCount: 0, locked: false, photoToFollow: false }]);
   });
 
   it("keeps brought-by and the photo's storage key out of the board that players see", () => {
@@ -1125,6 +1133,187 @@ describe("engine: picking an unopened gift", () => {
       let history = play(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann);
       history = play(history, { type: "ConfirmPick", photoKey: "secret-opened-1" }, helper1);
       expect(JSON.stringify(deriveBoard(history))).not.toContain("secret-opened-1");
+    });
+  });
+});
+
+describe("engine: stealing", () => {
+  const ids = ["p-ann", "p-bo", "p-cy", "p-di", "p-ed"];
+  const [ann, bo, cy, di, ed] = ids.map((memberId): Actor => ({ memberId, role: "player" })) as [Actor, Actor, Actor, Actor, Actor];
+
+  /** Five gifts and five players drawn in the order ann, bo, cy, di, ed, with ann's turn under way. */
+  function game(rules: Partial<Rules> = {}): GameEvent[] {
+    const gifts: GameEvent[] = ids.map((id, i) => ({
+      type: "GiftRegistered",
+      number: i + 1,
+      label: `Gift ${i + 1}`,
+      broughtBy: id,
+      photoKey: `photo-${i + 1}`,
+      altText: "",
+      at,
+    }));
+    return [
+      { type: "GameCreated", name: "Office exchange", at, rules: { ...DEFAULT_RULES, ...rules } },
+      ...gifts,
+      { type: "DrawRun", seed: "s", order: ids, overridden: false, at },
+      { type: "TurnStarted", memberId: "p-ann", at },
+    ];
+  }
+
+  function play(history: GameEvent[], command: Command, actor: Actor): GameEvent[] {
+    const result = run(command, actor, history);
+    if (!result.ok) throw new Error(`unexpected rejection: ${result.reason}`);
+    return [...history, ...result.events];
+  }
+  const open = (history: GameEvent[], actor: Actor, giftNumber: number) =>
+    play(play(history, { type: "PickGift", giftNumber }, actor), { type: "ConfirmPick", photoKey: null }, host);
+  const steal = (history: GameEvent[], actor: Actor, giftNumber: number) => play(history, { type: "StealGift", giftNumber }, actor);
+  const attempt = (history: GameEvent[], actor: Actor, giftNumber: number) => run({ type: "StealGift", giftNumber }, actor, history);
+  const gift = (history: GameEvent[], number: number) => deriveBoard(history).gifts.find((g) => g.number === number)!;
+  const edit = (history: GameEvent[], changes: Partial<Rules>) => play(history, { type: "UpdateRules", changes }, host);
+
+  it("moves the gift at once and gives the stolen-from player the next action, with a fresh clock", () => {
+    const history = open(game(), ann, 1);
+    const later = new Date("2026-12-08T13:00:00Z");
+    const result = decide({ history, command: { type: "StealGift", giftNumber: 1 }, version: history.length, actor: bo, now: later });
+    expect(result).toEqual({
+      ok: true,
+      events: [{ type: "GiftStolen", memberId: "p-bo", fromMemberId: "p-ann", giftNumber: 1, locked: false, at: later.toISOString() }],
+    });
+    if (!result.ok) return;
+    const board = deriveBoard([...history, ...result.events]);
+    expect(board).toMatchObject({ turnHolder: "p-ann", turnStartedAt: later.toISOString(), turnClockRunning: true });
+    expect(board.gifts[0]).toMatchObject({ holder: "p-bo", opened: true, stealCount: 1, locked: false });
+  });
+
+  it("resumes the draw order after the player whose turn began the chain", () => {
+    let history = steal(open(game(), ann, 1), bo, 1);
+    history = open(history, ann, 2);
+    expect(deriveBoard(history).turnHolder).toBe("p-cy");
+  });
+
+  it("keeps a steal chain on the last regular turn going until a gift is opened", () => {
+    let history = game();
+    [ann, bo, cy, di].forEach((actor, i) => (history = open(history, actor, i + 1)));
+    history = steal(history, ed, 1);
+    expect(deriveBoard(history)).toMatchObject({ turnHolder: "p-ann", finalSwapFrozen: true });
+    history = open(history, ann, 5);
+    expect(deriveBoard(history).turnHolder).toBeNull();
+  });
+
+  it("refuses what is not a steal", () => {
+    const history = open(game(), ann, 1);
+    expect(attempt(history, cy, 1)).toEqual({ ok: false, reason: "not-your-turn" });
+    expect(attempt(history, bo, 9)).toEqual({ ok: false, reason: "unknown-gift" });
+    expect(attempt(history, bo, 2)).toEqual({ ok: false, reason: "gift-not-opened" });
+    const pending = play(history, { type: "PickGift", giftNumber: 2 }, bo);
+    expect(attempt(pending, bo, 1)).toEqual({ ok: false, reason: "pick-already-pending" });
+  });
+
+  it("refuses stealing a gift you already hold", () => {
+    const history: GameEvent[] = [...open(game(), ann, 1), { type: "TurnStarted", memberId: "p-ann", at }];
+    expect(attempt(history, ann, 1)).toEqual({ ok: false, reason: "own-gift" });
+  });
+
+  describe("locks", () => {
+    it("locks a gift when a steal reaches the limit, and refuses to let it be stolen", () => {
+      let history = steal(open(game({ stealLimit: 2 }), ann, 1), bo, 1);
+      expect(gift(history, 1)).toMatchObject({ stealCount: 1, locked: false });
+      history = steal(open(history, ann, 2), cy, 1);
+      expect(gift(history, 1)).toMatchObject({ stealCount: 2, locked: true, holder: "p-cy" });
+      expect(attempt(history, bo, 1)).toEqual({ ok: false, reason: "gift-locked" });
+    });
+
+    it("does not lock a gift already stolen when the limit is lowered; the next steal does", () => {
+      let history = steal(open(game({ stealLimit: 3 }), ann, 1), bo, 1);
+      history = edit(open(history, ann, 2), { stealLimit: 1 });
+      expect(gift(history, 1).locked).toBe(false);
+      history = steal(history, cy, 1);
+      expect(gift(history, 1)).toMatchObject({ stealCount: 2, locked: true });
+    });
+
+    it("does not unlock a locked gift when the limit is raised", () => {
+      const history = edit(steal(open(game({ stealLimit: 1 }), ann, 1), bo, 1), { stealLimit: 5 });
+      expect(gift(history, 1).locked).toBe(true);
+      expect(attempt(history, ann, 1)).toEqual({ ok: false, reason: "gift-locked" });
+    });
+  });
+
+  describe("immediate steal-back", () => {
+    const stolenFromAnn = (rules: Partial<Rules> = {}) => steal(open(game(rules), ann, 1), bo, 1);
+
+    it("is refused when the rule is off", () => {
+      expect(attempt(stolenFromAnn(), ann, 1)).toEqual({ ok: false, reason: "steal-back-not-allowed" });
+    });
+
+    it("is allowed when the rule is on", () => {
+      expect(attempt(stolenFromAnn({ immediateStealBack: true }), ann, 1)).toMatchObject({ ok: true });
+    });
+
+    it("only covers the turn straight after the steal", () => {
+      // ann opens another gift, and cy takes it: ann's new turn is not about gift 1 any more.
+      const history = steal(open(stolenFromAnn(), ann, 2), cy, 2);
+      expect(attempt(history, ann, 1)).toMatchObject({ ok: true });
+    });
+
+    it("follows the rules in force when the steal-back is tried", () => {
+      expect(attempt(edit(stolenFromAnn(), { immediateStealBack: true }), ann, 1)).toMatchObject({ ok: true });
+    });
+  });
+
+  describe("repeat steal from the same player", () => {
+    /** bo steals gift 1 from ann; ann opens 2; cy opens 3; di steals 3 from cy; cy opens 4; ed is up. */
+    function annHoldsNothing(rules: Partial<Rules> = {}) {
+      let history = open(steal(open(game(rules), ann, 1), bo, 1), ann, 2);
+      history = open(history, cy, 3);
+      return open(steal(history, di, 3), cy, 4);
+    }
+
+    it("is refused twice in a row when the rule is off", () => {
+      // di last stole from cy, so di may not take from cy again, but may take from ann.
+      const history: GameEvent[] = [...annHoldsNothing(), { type: "TurnStarted", memberId: "p-di", at }];
+      expect(attempt(history, di, 4)).toEqual({ ok: false, reason: "repeat-steal-not-allowed" });
+      expect(attempt(history, di, 2)).toMatchObject({ ok: true });
+    });
+
+    it("is allowed when the rule is on", () => {
+      const history: GameEvent[] = [...annHoldsNothing({ repeatStealFromSamePerson: true }), { type: "TurnStarted", memberId: "p-di", at }];
+      expect(attempt(history, di, 4)).toMatchObject({ ok: true });
+    });
+
+    it("is allowed again once the player has stolen from someone else", () => {
+      let history: GameEvent[] = [...annHoldsNothing(), { type: "TurnStarted", memberId: "p-di", at }];
+      history = [...steal(history, di, 2), { type: "TurnStarted", memberId: "p-di", at }];
+      expect(attempt(history, di, 4)).toMatchObject({ ok: true });
+    });
+
+    it("judges earlier steals by the rule in force now", () => {
+      const history: GameEvent[] = [...annHoldsNothing({ repeatStealFromSamePerson: true }), { type: "TurnStarted", memberId: "p-di", at }];
+      expect(attempt(edit(history, { repeatStealFromSamePerson: false }), di, 4)).toEqual({ ok: false, reason: "repeat-steal-not-allowed" });
+    });
+  });
+
+  describe("maximum steals per chain", () => {
+    const oneStealIn = (rules: Partial<Rules>) => {
+      const history = open(open(game(rules), ann, 1), bo, 2);
+      return steal(history, cy, 1);
+    };
+
+    it("refuses a steal once the chain has had its maximum", () => {
+      expect(attempt(oneStealIn({ maxStealsPerChain: 1 }), ann, 2)).toEqual({ ok: false, reason: "chain-limit-reached" });
+    });
+
+    it("has no cap by default", () => {
+      expect(attempt(oneStealIn({}), ann, 2)).toMatchObject({ ok: true });
+    });
+
+    it("starts counting afresh with the next turn", () => {
+      const history = open(oneStealIn({ maxStealsPerChain: 1 }), ann, 3);
+      expect(attempt(history, di, 2)).toMatchObject({ ok: true });
+    });
+
+    it("counts the chain's earlier steals when the cap is introduced part way", () => {
+      expect(attempt(edit(oneStealIn({}), { maxStealsPerChain: 1 }), ann, 2)).toEqual({ ok: false, reason: "chain-limit-reached" });
     });
   });
 });

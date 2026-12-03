@@ -41,7 +41,7 @@ A player's place in the original seeded random shuffle that sets the turn order.
 _Avoid_: Turn number, rank, seed (the seed is the shuffle's input, not a position)
 
 **Rules**:
-The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person, maximum steals per chain, early locking, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start.
+The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person (twice in a row), maximum steals per chain, early locking, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start.
 _Avoid_: Settings, config, options
 
 **Rule version**:

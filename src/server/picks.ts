@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, type Actor } from "@/engine";
+import { decide, deriveBoard, STEAL_REJECTION_MESSAGES, type Actor, type Command, type StealRejection } from "@/engine";
 import { gameEvents, games } from "@/db/schema";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
@@ -19,7 +19,25 @@ const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
  * confirms it. The player sends the game version they were looking at; if the game has moved on, nothing happens and
  * the latest dashboard comes back instead.
  */
-export async function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+export function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, "PickGift");
+}
+
+/**
+ * A player steals an opened, unlocked gift on their turn. It passes to them at once and the player it was taken from is
+ * up. A refusal comes with a plain-language message saying why. Stale versions are handled as for a pick.
+ */
+export function stealGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, "StealGift");
+}
+
+/** One thing a member does to a gift on their own turn: checks who is asking, decides, and saves the events. */
+async function turnAction(
+  deps: Deps,
+  request: Request,
+  gameId: string,
+  type: Extract<Command["type"], "PickGift" | "StealGift">,
+): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
@@ -45,7 +63,7 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
 
     const history = await loadHistory(tx, gameId);
     const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
-    const decision = decide({ history, command: { type: "PickGift", giftNumber }, version, actor, now: deps.now() });
+    const decision = decide({ history, command: { type, giftNumber }, version, actor, now: deps.now() });
     const names = await displayNames(tx, gameId);
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
@@ -61,7 +79,9 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
     if (decision.reason === "stale-version") {
       return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
     }
-    return json({ error: decision.reason }, 422);
+    // Every way the engine refuses a steal has its explanation.
+    const explanation = type === "StealGift" ? { message: STEAL_REJECTION_MESSAGES[decision.reason as StealRejection] } : {};
+    return json({ error: decision.reason, ...explanation }, 422);
   }
   return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
 }

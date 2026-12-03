@@ -10,7 +10,7 @@ import { getGiftPhoto, registerGift } from "./gifts";
 import { createGame, getHostGame } from "./handlers";
 import { appointHelper, MEMBER_COOKIE } from "./members";
 import { hashToken } from "./passwords";
-import { confirmPick, pickGift } from "./picks";
+import { confirmPick, pickGift, stealGift } from "./picks";
 
 const START = new Date("2026-12-08T09:00:00Z");
 const { deps, photos, close } = createTestDeps(START);
@@ -112,6 +112,9 @@ type Dashboard = {
     holder: { memberId: string; displayName: string | null } | null;
     photoToFollow: boolean;
     openedPhotoUrl: string | null;
+    stealCount: number;
+    locked: boolean;
+    steal: { allowed: true } | { allowed: false; reason: string; message: string } | null;
   }[];
 };
 
@@ -590,5 +593,88 @@ describe("the photo of an opened gift", () => {
     forged.searchParams.set("kind", "opened");
 
     expect((await fetchPhoto(bob.cookie, `${forged.pathname}${forged.search}`)).status).toBe(403);
+  });
+});
+
+describe("stealing a gift", () => {
+  async function steal(who: Seat, giftNumber: unknown, version?: number) {
+    const based = version ?? (await dashboard(who.cookie)).version;
+    return stealGift(deps, withCookie(who.cookie, `/api/games/${gameId}/steals`, "POST", JSON.stringify({ giftNumber, version: based })), gameId);
+  }
+
+  /** The player picks the gift and the helper confirms it. */
+  async function open(who: Seat, giftNumber: number) {
+    expect((await pick(who, giftNumber)).status).toBe(200);
+    const form = new FormData();
+    form.set("version", String((await dashboard()).version));
+    form.set("placeholder", "true");
+    const response = await confirmPick(deps, withCookie(cy.cookie, `/api/games/${gameId}/picks/confirm`, "POST", form), gameId);
+    expect(response.status).toBe(200);
+  }
+
+  const gift = (board: Dashboard, number: number) => board.gifts.find((g) => g.number === number)!;
+
+  it("moves the gift at once, puts the stolen-from player up and then resumes the order", async () => {
+    await startGame();
+    const [first, second, third] = order as [Seat, Seat, Seat];
+    await open(first, 1);
+    expect(gift(await dashboard(), 1).steal).toEqual({ allowed: true });
+
+    const response = await steal(second, 1);
+
+    expect(response.status).toBe(200);
+    const board = await dashboard();
+    expect((await response.json()).dashboard).toEqual(board);
+    expect(gift(board, 1)).toMatchObject({ holder: { memberId: second.id }, stealCount: 1, locked: false });
+    expect(board.upNow?.memberId).toBe(first.id);
+    expect(board.turnClockRunning).toBe(true);
+
+    await open(first, 2);
+    expect((await dashboard()).upNow?.memberId).toBe(third.id);
+  });
+
+  it("says in plain language why a steal is blocked, on the board and in the refusal, and changes nothing", async () => {
+    await startGame();
+    const [first, second] = order as [Seat, Seat];
+    await open(first, 1);
+    expect((await steal(second, 1)).status).toBe(200);
+    const before = await dashboard();
+    const message = "You can't steal this gift straight back from the player who just took it from you.";
+    expect(gift(before, 1).steal).toEqual({ allowed: false, reason: "steal-back-not-allowed", message });
+    expect(gift(before, 2).steal).toBeNull();
+
+    const response = await steal(first, 1);
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "steal-back-not-allowed", message });
+    expect(await dashboard()).toEqual(before);
+  });
+
+  it("explains refusals that are not about the rules too", async () => {
+    await startGame();
+    const response = await steal(order[0]!, 1);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: "gift-not-opened",
+      message: "This gift hasn't been opened yet, so it can't be stolen. You can pick it instead.",
+    });
+  });
+
+  it("rejects a stale steal with the latest dashboard", async () => {
+    await startGame();
+    const [first, second] = order as [Seat, Seat];
+    await open(first, 1);
+
+    const response = await steal(second, 1, 0);
+
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "stale-version", dashboard: await dashboard(second.cookie) });
+  });
+
+  it("refuses someone who is not signed in as a member", async () => {
+    await startGame();
+    const body = JSON.stringify({ giftNumber: 1, version: 0 });
+    const response = await stealGift(deps, withCookie(hostCookie, `/api/games/${gameId}/steals`, "POST", body), gameId);
+    expect(response.status).toBe(401);
   });
 });
