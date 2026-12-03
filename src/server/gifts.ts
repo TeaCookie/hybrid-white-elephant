@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, registeredGifts, type Actor, type RegisteredGift } from "@/engine";
+import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
 import type { Deps } from "./deps";
@@ -39,7 +39,7 @@ export async function accessTo(deps: Deps, request: Request, gameId: string, act
 }
 
 /** Like `accessTo`, but only for the host and helpers, who do the physical work. */
-async function staffAccess(deps: Deps, request: Request, gameId: string, activeOnly: boolean): Promise<Access | Response> {
+export async function staffAccess(deps: Deps, request: Request, gameId: string, activeOnly: boolean): Promise<Access | Response> {
   const access = await accessTo(deps, request, gameId, activeOnly);
   if (access instanceof Response) return access;
   return access.role === "player" ? json({ error: "not-permitted" }, 403) : access;
@@ -63,6 +63,12 @@ export function giftView(
     photoUrl: `/api/games/${gameId}/gifts/${gift.number}/photo?exp=${expires}&sig=${sig}`,
     photoExpiresAt: new Date(expires).toISOString(),
   };
+}
+
+/** A 15-minute link to the photo taken when a gift was opened. Only for a gift opened with a photo. */
+export function openedPhotoView(deps: Deps, gameId: string, giftNumber: number, expires = deps.now().getTime() + PHOTO_URL_MS) {
+  const sig = photoUrlSignature(deps.emailKeys, gameId, giftNumber, expires, "opened");
+  return `/api/games/${gameId}/gifts/${giftNumber}/photo?kind=opened&exp=${expires}&sig=${sig}`;
 }
 
 /**
@@ -229,17 +235,25 @@ export async function getGiftPhoto(deps: Deps, request: Request, gameId: string,
   const expires = Number(params.get("exp"));
   const signature = params.get("sig") ?? "";
   const giftNumber = /^\d{1,9}$/.test(numberText) ? Number(numberText) : NaN;
+  // No kind means the wrapped photo; the only other kind is the photo taken when the gift was opened.
+  const kind = params.get("kind");
+  const variant = kind === null ? "wrapped" : kind === "opened" ? "opened" : null;
   if (
+    variant === null ||
     !Number.isSafeInteger(expires) ||
     expires <= deps.now().getTime() ||
     !Number.isInteger(giftNumber) ||
-    !verifyPhotoUrlSignature(deps.emailKeys, gameId, giftNumber, expires, signature)
+    !verifyPhotoUrlSignature(deps.emailKeys, gameId, giftNumber, expires, signature, variant)
   ) {
     return json({ error: "invalid-link" }, 403);
   }
 
-  const gift = registeredGifts(await loadHistory(deps.db, gameId)).find((g) => g.number === giftNumber);
-  const bytes = gift ? await deps.photos.get(gift.photoKey) : null;
+  const history = await loadHistory(deps.db, gameId);
+  const photoKey =
+    variant === "opened"
+      ? openedGiftPhotos(history).get(giftNumber)
+      : registeredGifts(history).find((g) => g.number === giftNumber)?.photoKey;
+  const bytes = photoKey ? await deps.photos.get(photoKey) : null;
   const type = bytes ? sniffPhotoType(bytes) : null;
   if (!bytes || !type) return json({ error: "not-found" }, 404);
 

@@ -71,7 +71,13 @@ export type Command =
   | { type: "CreateGame"; name: string; rules?: Partial<Rules> }
   | { type: "UpdateRules"; changes: Partial<Rules> }
   | { type: "AppointHelper"; memberId: string }
-  | { type: "ConfirmPick" }
+  /**
+   * A helper or the host has opened the pending pick. `photoKey` is where the opened gift's photo is stored, or null
+   * when they confirm with a photo-to-follow placeholder.
+   */
+  | { type: "ConfirmPick"; photoKey: string | null }
+  /** The turn holder chooses an unopened gift. It stays pending until a helper or the host confirms it. */
+  | { type: "PickGift"; giftNumber: number }
   /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
   | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
   | { type: "SetGiftAltText"; giftNumber: number; altText: string }
@@ -98,10 +104,16 @@ export type GameEvent =
    * drew knowing there were fewer gifts than players.
    */
   | { type: "DrawRun"; seed: string; order: string[]; overridden: boolean; at: string }
+  /** The turn holder's choice of an unopened gift, held until someone else confirms it. */
+  | { type: "GiftPicked"; memberId: string; giftNumber: number; at: string }
+  /** The pending pick was opened and confirmed by someone other than the picker. The gift now belongs to the picker. */
+  | { type: "PickConfirmed"; memberId: string; giftNumber: number; confirmedBy: string; photoKey: string | null; at: string }
   /** Emitted by the draw for the first player; later turns come from the turn flow. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
-  | { type: "LastRegularTurnStarted"; memberId: string; at: string };
+  | { type: "LastRegularTurnStarted"; memberId: string; at: string }
+  /** The last player's pick was confirmed: no regular turn is left, so nobody is up and no clock runs. */
+  | { type: "RegularTurnsEnded"; at: string };
 
 /** One numbered version of the rules and the board version from which it applies. */
 export type RuleVersion = {
@@ -115,16 +127,29 @@ export type RuleVersion = {
  * A gift as every member sees it: its automatic label and the alt text for its photo. Who brought it is
  * hidden until the reveal at the end, and the photo's storage key is never exposed.
  */
-export type BoardGift = { number: number; label: string; altText: string };
+export type BoardGift = {
+  number: number;
+  label: string;
+  altText: string;
+  /** True once a pick of this gift has been confirmed. */
+  opened: boolean;
+  /** The member holding the gift, or null while it is unopened. */
+  holder: string | null;
+  /** True when the gift was opened with a placeholder and its photo has not been added yet. */
+  photoToFollow: boolean;
+};
 
 /** A gift with the facts only server code may read: who brought it and where its photo is stored. */
-export type RegisteredGift = BoardGift & { broughtBy: string; photoKey: string };
+export type RegisteredGift = { number: number; label: string; altText: string; broughtBy: string; photoKey: string };
 
 /**
  * The result of the draw. `order` lists the players by draw position (index 0 is position 1) and never changes once
  * set, even if a player is later pushed to the end of the turn order.
  */
 export type Draw = { seed: string; order: string[]; overridden: boolean };
+
+/** A player's choice of an unopened gift, not yet opened and confirmed by a helper or the host. */
+export type PendingPick = { memberId: string; giftNumber: number };
 
 export type Board = {
   created: boolean;
@@ -138,6 +163,15 @@ export type Board = {
   draw: Draw | null;
   /** The member whose turn it is, or null when no turn is under way. */
   turnHolder: string | null;
+  /** The pick waiting to be opened and confirmed, or null when there is none. */
+  pendingPick: PendingPick | null;
+  /** When the current turn started, or null when no turn is under way. A pick does not restart it. */
+  turnStartedAt: string | null;
+  /**
+   * Whether the turn holder's clock is running: a turn is under way and no pick is waiting to be confirmed. The next
+   * player's turn, and so their clock, starts only when the pick is confirmed.
+   */
+  turnClockRunning: boolean;
   /** The rules in force now. Visible to everyone from the start, the final-swap percentage included. */
   rules: Rules;
   /** The number of the rules in force now; 0 before the game exists. */
@@ -155,6 +189,9 @@ export type Rejection =
   | "member-required"
   | "already-helper"
   | "no-pending-pick"
+  | "not-your-turn"
+  | "pick-already-pending"
+  | "gift-already-opened"
   | "photo-required"
   | "alt-text-too-long"
   | "unknown-gift"
@@ -205,6 +242,8 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   UpdateRules: { roles: { host: true, helper: false, player: false }, oversight: false },
   AppointHelper: { roles: { host: true, helper: false, player: false }, oversight: false },
   ConfirmPick: { roles: { host: true, helper: true, player: false }, oversight: true },
+  // Anyone can hold a turn, a helper or the host included, so every role may pick; whose turn it is gets checked in decide.
+  PickGift: { roles: { host: true, helper: true, player: true }, oversight: false },
   // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
   RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
   SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
@@ -379,6 +418,9 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     gifts: [],
     draw: null,
     turnHolder: null,
+    pendingPick: null,
+    turnStartedAt: null,
+    turnClockRunning: false,
     rules: DEFAULT_RULES,
     ruleVersion: 0,
     ruleVersions: [],
@@ -412,7 +454,13 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         board = { ...board, helpers: [...board.helpers, event.memberId] };
         break;
       case "GiftRegistered":
-        board = { ...board, gifts: [...board.gifts, { number: event.number, label: event.label, altText: event.altText }] };
+        board = {
+          ...board,
+          gifts: [
+            ...board.gifts,
+            { number: event.number, label: event.label, altText: event.altText, opened: false, holder: null, photoToFollow: false },
+          ],
+        };
         break;
       case "GiftAltTextChanged":
         board = {
@@ -423,14 +471,27 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
       case "DrawRun":
         board = { ...board, draw: { seed: event.seed, order: event.order, overridden: event.overridden } };
         break;
+      case "GiftPicked":
+        board = { ...board, pendingPick: { memberId: event.memberId, giftNumber: event.giftNumber } };
+        break;
+      case "PickConfirmed":
+        board = {
+          ...board,
+          pendingPick: null,
+          gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, holder: event.memberId, photoToFollow: event.photoKey === null } : g)),
+        };
+        break;
       case "TurnStarted":
-        board = { ...board, turnHolder: event.memberId };
+        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at };
+        break;
+      case "RegularTurnsEnded":
+        board = { ...board, turnHolder: null, turnStartedAt: null };
         break;
       case "LastRegularTurnStarted":
-        board = { ...board, turnHolder: event.memberId, finalSwapFrozen: true };
+        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at, finalSwapFrozen: true };
         break;
     }
-    board = { ...board, version };
+    board = { ...board, version, turnClockRunning: board.turnHolder !== null && board.pendingPick === null };
   }
   return board;
 }
@@ -456,6 +517,18 @@ export function registeredGifts(history: readonly GameEvent[]): RegisteredGift[]
     }
   }
   return [...gifts.values()];
+}
+
+/**
+ * Where the photo of each opened gift is stored, by gift number. A gift opened with a placeholder has none yet.
+ * For server code only: the board players see never carries a storage key.
+ */
+export function openedGiftPhotos(history: readonly GameEvent[]): Map<number, string> {
+  const photos = new Map<number, string>();
+  for (const event of history) {
+    if (event.type === "PickConfirmed" && event.photoKey !== null) photos.set(event.giftNumber, event.photoKey);
+  }
+  return photos;
 }
 
 /** Whether the actor may issue this kind of command against this board. */
@@ -550,9 +623,28 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
         ],
       };
     }
+    case "PickGift": {
+      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (gift.opened) return { ok: false, reason: "gift-already-opened" };
+      return { ok: true, events: [{ type: "GiftPicked", memberId: actor.memberId, giftNumber: command.giftNumber, at }] };
+    }
     case "ConfirmPick": {
-      // Picks arrive with the pick flow; until then there is never one to confirm.
-      return { ok: false, reason: "no-pending-pick" };
+      const pick = board.pendingPick;
+      if (!pick) return { ok: false, reason: "no-pending-pick" };
+      const events: GameEvent[] = [
+        { type: "PickConfirmed", memberId: pick.memberId, giftNumber: pick.giftNumber, confirmedBy: actor.memberId, photoKey: command.photoKey, at },
+      ];
+      // The next turn starts here, at confirmation, and not when the pick was made.
+      const order = board.draw?.order ?? [];
+      const nextIndex = order.indexOf(pick.memberId) + 1;
+      const next = order[nextIndex];
+      if (next === undefined) events.push({ type: "RegularTurnsEnded", at });
+      else if (nextIndex === order.length - 1) events.push({ type: "LastRegularTurnStarted", memberId: next, at });
+      else events.push({ type: "TurnStarted", memberId: next, at });
+      return { ok: true, events };
     }
   }
 }

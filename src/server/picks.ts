@@ -1,0 +1,146 @@
+import { randomUUID } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import { decide, deriveBoard, type Actor } from "@/engine";
+import { gameEvents, games } from "@/db/schema";
+import { dashboardView } from "./dashboard";
+import type { Deps } from "./deps";
+import { displayNames } from "./draw";
+import { MAX_PHOTO_BYTES, photoExtension, sniffPhotoType } from "./gift-photos";
+import { staffAccess } from "./gifts";
+import { loadHistory } from "./handlers";
+import { json, readObject, UUID } from "./http";
+import { currentMember } from "./members";
+
+/** Room for the form's own framing around the largest photo. */
+const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
+
+/**
+ * A player picks an unopened gift on their turn. The pick is held as pending until a helper or the host opens and
+ * confirms it. The player sends the game version they were looking at; if the game has moved on, nothing happens and
+ * the latest dashboard comes back instead.
+ */
+export async function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
+  const me = await currentMember(deps, request);
+  if (!me) return json({ error: "not-signed-in" }, 401);
+  if (me.gameId !== gameId) return json({ error: "not-found" }, 404);
+
+  const body = await readObject(request);
+  if (!body) return json({ error: "invalid-json" }, 400);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
+    return json({ error: "invalid-version" }, 400);
+  }
+  const giftNumber = body.giftNumber;
+  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return json({ error: "unknown-gift" }, 422);
+
+  const outcome = await deps.db.transaction(async (tx) => {
+    // Locking the game's row makes everything that changes this game take turns, so each action sees the last one's events.
+    const [game] = await tx
+      .select({ id: games.id })
+      .from(games)
+      .where(and(eq(games.id, gameId), isNull(games.endedAt)))
+      .for("update");
+    if (!game) return { kind: "not-found" } as const;
+
+    const history = await loadHistory(tx, gameId);
+    const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
+    const decision = decide({ history, command: { type: "PickGift", giftNumber }, version, actor, now: deps.now() });
+    const names = await displayNames(tx, gameId);
+    if (!decision.ok) return { kind: "rejected", decision, names } as const;
+
+    await tx.insert(gameEvents).values(
+      decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
+    );
+    return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+  });
+
+  if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+  if (outcome.kind === "rejected") {
+    const { decision, names } = outcome;
+    if (decision.reason === "stale-version") {
+      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
+    }
+    return json({ error: decision.reason }, 422);
+  }
+  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
+}
+
+/**
+ * The host or a helper confirms the pending pick: the gift has been opened and photographed. The next player's turn
+ * starts now. The person whose turn it is cannot confirm their own pick. The form carries the game version the
+ * confirmer was looking at and the photo of the opened gift.
+ */
+export async function confirmPick(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  const access = await staffAccess(deps, request, gameId, true);
+  if (access instanceof Response) return access;
+
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > MAX_BODY_BYTES) return json({ error: "photo-too-large" }, 413);
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return json({ error: "invalid-form" }, 400);
+  }
+  const rawVersion = form.get("version");
+  if (typeof rawVersion !== "string" || !/^\d{1,9}$/.test(rawVersion)) return json({ error: "invalid-version" }, 400);
+  const version = Number(rawVersion);
+
+  // The confirmer sends either a photo of the opened gift or the placeholder that says the photo will follow.
+  const file = form.get("photo");
+  const placeholder = form.get("placeholder") === "true";
+  // An empty file is no photo at all.
+  const hasPhoto = file instanceof File && file.size > 0;
+  if (hasPhoto && file.size > MAX_PHOTO_BYTES) return json({ error: "photo-too-large" }, 413);
+  if (hasPhoto === placeholder) return json({ error: hasPhoto ? "photo-and-placeholder" : "photo-required" }, 422);
+
+  let photoKey: string | null = null;
+  if (hasPhoto) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const type = sniffPhotoType(bytes);
+    if (!type) return json({ error: "unsupported-photo-type" }, 415);
+    photoKey = `games/${gameId}/opened/${randomUUID()}.${photoExtension(type)}`;
+    await deps.photos.put(photoKey, bytes, type);
+  }
+  const discardPhoto = async () => {
+    if (photoKey) await deps.photos.delete(photoKey);
+  };
+
+  let outcome;
+  try {
+    outcome = await deps.db.transaction(async (tx) => {
+      const [game] = await tx
+        .select({ id: games.id })
+        .from(games)
+        .where(and(eq(games.id, gameId), isNull(games.endedAt)))
+        .for("update");
+      if (!game) return { kind: "not-found" } as const;
+
+      const history = await loadHistory(tx, gameId);
+      const decision = decide({ history, command: { type: "ConfirmPick", photoKey }, version, actor: access, now: deps.now() });
+      const names = await displayNames(tx, gameId);
+      if (!decision.ok) return { kind: "rejected", decision, names } as const;
+
+      await tx.insert(gameEvents).values(
+        decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
+      );
+      return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+    });
+  } catch (error) {
+    await discardPhoto();
+    throw error;
+  }
+
+  if (outcome.kind !== "saved") {
+    // Nothing was confirmed, so the photo that came with it is not kept.
+    await discardPhoto();
+    if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+    const { decision, names } = outcome;
+    if (decision.reason === "stale-version") {
+      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
+    }
+    return json({ error: decision.reason }, 422);
+  }
+  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
+}

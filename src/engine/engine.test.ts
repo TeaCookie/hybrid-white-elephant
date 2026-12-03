@@ -5,6 +5,7 @@ import {
   deriveBoard,
   DEFAULT_RULES,
   ROLES,
+  openedGiftPhotos,
   registeredGifts,
   rulesInForce,
   type Actor,
@@ -194,6 +195,9 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: null,
+      pendingPick: null,
+      turnStartedAt: null,
+      turnClockRunning: false,
       rules: DEFAULT_RULES,
       ruleVersion: 0,
       ruleVersions: [],
@@ -210,6 +214,9 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: null,
+      pendingPick: null,
+      turnStartedAt: null,
+      turnClockRunning: false,
       rules: DEFAULT_RULES,
       ruleVersion: 1,
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
@@ -226,6 +233,9 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: "player-2",
+      pendingPick: null,
+      turnStartedAt: at,
+      turnClockRunning: true,
       rules: DEFAULT_RULES,
       ruleVersion: 1,
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
@@ -459,7 +469,8 @@ describe("engine: permission table", () => {
   const commands: Record<CommandType, Command> = {
     CreateGame: { type: "CreateGame", name: "New game" },
     AppointHelper: appointHelper2,
-    ConfirmPick: { type: "ConfirmPick" },
+    ConfirmPick: { type: "ConfirmPick", photoKey: null },
+    PickGift: { type: "PickGift", giftNumber: 1 },
     UpdateRules: { type: "UpdateRules", changes: { stealLimit: 2 } },
     RegisterGift: { type: "RegisterGift", broughtBy: "player-2", photoKey: "photo-1" },
     SetGiftAltText: { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" },
@@ -471,6 +482,7 @@ describe("engine: permission table", () => {
     CreateGame: { host: true, helper: false, player: false },
     AppointHelper: { host: true, helper: false, player: false },
     ConfirmPick: { host: true, helper: true, player: false },
+    PickGift: { host: true, helper: true, player: true },
     UpdateRules: { host: true, helper: false, player: false },
     RegisterGift: { host: true, helper: true, player: false },
     SetGiftAltText: { host: true, helper: true, player: false },
@@ -502,19 +514,19 @@ describe("engine: permission table", () => {
 describe("engine: nobody oversees their own turn", () => {
   it("stops a helper confirming their own turn", () => {
     const history: GameEvent[] = withTurn("helper-1");
-    expect(run({ type: "ConfirmPick" }, helper, history)).toEqual({ ok: false, reason: "self-oversight" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, helper, history)).toEqual({ ok: false, reason: "self-oversight" });
   });
 
   it("stops a playing host confirming their own turn", () => {
     const history: GameEvent[] = withTurn("host-1");
-    expect(run({ type: "ConfirmPick" }, host, history)).toEqual({ ok: false, reason: "self-oversight" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, host, history)).toEqual({ ok: false, reason: "self-oversight" });
   });
 
   it("lets the host confirm while a helper has the turn, and the reverse", () => {
     const helperTurn: GameEvent[] = withTurn("helper-1");
     const hostTurn: GameEvent[] = withTurn("host-1");
-    expect(run({ type: "ConfirmPick" }, host, helperTurn)).toEqual({ ok: false, reason: "no-pending-pick" });
-    expect(run({ type: "ConfirmPick" }, helper, hostTurn)).toEqual({ ok: false, reason: "no-pending-pick" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, host, helperTurn)).toEqual({ ok: false, reason: "no-pending-pick" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, helper, hostTurn)).toEqual({ ok: false, reason: "no-pending-pick" });
   });
 
   it("applies once the turn moves on: the former turn holder may oversee the next turn", () => {
@@ -523,7 +535,7 @@ describe("engine: nobody oversees their own turn", () => {
       { type: "TurnStarted", memberId: "helper-1", at },
       { type: "TurnStarted", memberId: "player-2", at },
     ];
-    expect(run({ type: "ConfirmPick" }, helper, history)).toEqual({ ok: false, reason: "no-pending-pick" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, helper, history)).toEqual({ ok: false, reason: "no-pending-pick" });
   });
 
   it("does not turn a non-oversight command into a self-oversight rejection", () => {
@@ -533,7 +545,7 @@ describe("engine: nobody oversees their own turn", () => {
 
   it("reports not-permitted rather than self-oversight to a role that may never oversee", () => {
     const history: GameEvent[] = withTurn("player-1");
-    expect(run({ type: "ConfirmPick" }, player, history)).toEqual({ ok: false, reason: "not-permitted" });
+    expect(run({ type: "ConfirmPick", photoKey: null }, player, history)).toEqual({ ok: false, reason: "not-permitted" });
   });
 });
 
@@ -581,7 +593,7 @@ describe("engine: registering gifts", () => {
 
   it("starts with no alt text when none is given", () => {
     const board = deriveBoard(play([created], register("photo-a")));
-    expect(board.gifts).toEqual([{ number: 1, label: "Gift 1", altText: "" }]);
+    expect(board.gifts).toEqual([{ number: 1, label: "Gift 1", altText: "", opened: false, holder: null, photoToFollow: false }]);
   });
 
   it("keeps brought-by and the photo's storage key out of the board that players see", () => {
@@ -854,5 +866,265 @@ describe("engine: isolation", () => {
     for (const { name, text } of sources) {
       expect(text, name).not.toMatch(/Date\.now\s*\(|new Date\s*\(\s*\)|Math\.random|performance\.now/);
     }
+  });
+});
+
+describe("engine: picking an unopened gift", () => {
+  const ann: Actor = { memberId: "p-ann", role: "player" };
+  const bo: Actor = { memberId: "p-bo", role: "player" };
+  const order = ["p-ann", "p-bo", "p-cy"];
+
+  /** Three gifts, drawn in the order ann, bo, cy, with ann's turn under way and helper-1 appointed. */
+  function drawnGame(): GameEvent[] {
+    const gifts: GameEvent[] = [1, 2, 3].map((n) => ({
+      type: "GiftRegistered",
+      number: n,
+      label: `Gift ${n}`,
+      broughtBy: order[n - 1]!,
+      photoKey: `photo-${n}`,
+      altText: "",
+      at,
+    }));
+    return [
+      created,
+      { type: "HelperAppointed", memberId: "helper-1", at },
+      ...gifts,
+      { type: "DrawRun", seed: "s", order, overridden: false, at },
+      { type: "TurnStarted", memberId: "p-ann", at },
+    ];
+  }
+
+  /** Plays a command and appends its events, as the server does. */
+  function play(history: GameEvent[], command: Command, actor: Actor): GameEvent[] {
+    const result = run(command, actor, history);
+    if (!result.ok) throw new Error(`unexpected rejection: ${result.reason}`);
+    return [...history, ...result.events];
+  }
+
+  it("records the pick and shows it as pending on the board, with the turn still the picker's", () => {
+    const result = run({ type: "PickGift", giftNumber: 2 }, ann, drawnGame());
+    expect(result).toEqual({ ok: true, events: [{ type: "GiftPicked", memberId: "p-ann", giftNumber: 2, at }] });
+
+    const board = deriveBoard(play(drawnGame(), { type: "PickGift", giftNumber: 2 }, ann));
+    expect(board.pendingPick).toEqual({ memberId: "p-ann", giftNumber: 2 });
+    expect(board.turnHolder).toBe("p-ann");
+  });
+
+  it("refuses a pick from anyone but the turn holder", () => {
+    expect(run({ type: "PickGift", giftNumber: 2 }, bo, drawnGame())).toEqual({ ok: false, reason: "not-your-turn" });
+    expect(run({ type: "PickGift", giftNumber: 2 }, helper, drawnGame())).toEqual({ ok: false, reason: "not-your-turn" });
+  });
+
+  it("refuses a pick when no turn is under way", () => {
+    const beforeDraw = drawnGame().slice(0, 5);
+    expect(run({ type: "PickGift", giftNumber: 2 }, ann, beforeDraw)).toEqual({ ok: false, reason: "not-your-turn" });
+  });
+
+  it("refuses a gift that is not in the game", () => {
+    expect(run({ type: "PickGift", giftNumber: 9 }, ann, drawnGame())).toEqual({ ok: false, reason: "unknown-gift" });
+    expect(run({ type: "PickGift", giftNumber: 0 }, ann, drawnGame())).toEqual({ ok: false, reason: "unknown-gift" });
+  });
+
+  it("refuses a second pick while one is still pending, even of the same gift", () => {
+    const pending = play(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann);
+    expect(run({ type: "PickGift", giftNumber: 2 }, ann, pending)).toEqual({ ok: false, reason: "pick-already-pending" });
+    expect(run({ type: "PickGift", giftNumber: 1 }, ann, pending)).toEqual({ ok: false, reason: "pick-already-pending" });
+  });
+
+  describe("confirming the pick", () => {
+    const pickedGift2 = () => play(drawnGame(), { type: "PickGift", giftNumber: 2 }, ann);
+    const helper1: Actor = { memberId: "helper-1", role: "helper" };
+
+    it("opens the gift for the picker and starts the next player's turn, all at confirmation", () => {
+      const confirmAt = new Date("2026-12-08T11:30:00Z");
+      const result = decide({
+        history: pickedGift2(),
+        command: { type: "ConfirmPick", photoKey: "opened-2" },
+        version: pickedGift2().length,
+        actor: helper1,
+        now: confirmAt,
+      });
+      const when = confirmAt.toISOString();
+      expect(result).toEqual({
+        ok: true,
+        events: [
+          { type: "PickConfirmed", memberId: "p-ann", giftNumber: 2, confirmedBy: "helper-1", photoKey: "opened-2", at: when },
+          { type: "TurnStarted", memberId: "p-bo", at: when },
+        ],
+      });
+      if (!result.ok) return;
+
+      const board = deriveBoard([...pickedGift2(), ...result.events]);
+      expect(board.pendingPick).toBeNull();
+      expect(board.turnHolder).toBe("p-bo");
+      expect(board.gifts.find((g) => g.number === 2)).toMatchObject({ opened: true, holder: "p-ann" });
+      expect(board.gifts.filter((g) => g.opened)).toHaveLength(1);
+      expect(board.gifts.find((g) => g.number === 2)?.photoToFollow).toBe(false);
+    });
+
+    it("confirms with a photo-to-follow placeholder for the host and for a helper, and says so on the board", () => {
+      for (const confirmer of [host, helper1]) {
+        const history = pickedGift2();
+        const result = run({ type: "ConfirmPick", photoKey: null }, confirmer, history);
+        expect(result).toMatchObject({
+          ok: true,
+          events: [{ type: "PickConfirmed", memberId: "p-ann", giftNumber: 2, confirmedBy: confirmer.memberId, photoKey: null }, { type: "TurnStarted", memberId: "p-bo" }],
+        });
+        if (!result.ok) return;
+        const board = deriveBoard([...history, ...result.events]);
+        expect(board.gifts.find((g) => g.number === 2)).toMatchObject({ opened: true, holder: "p-ann", photoToFollow: true });
+      }
+    });
+
+    it("never lets the player whose turn it is confirm their own pick, whatever their role", () => {
+      // A helper or the host can hold a turn too; they still may not confirm it.
+      const asTurn = (memberId: string): GameEvent[] => {
+        const base = drawnGame().slice(0, 5);
+        return [...base, { type: "DrawRun", seed: "s", order: [memberId, "p-bo", "p-cy"], overridden: false, at }, { type: "TurnStarted", memberId, at }];
+      };
+      for (const actor of [helper1, host]) {
+        const history = play(asTurn(actor.memberId), { type: "PickGift", giftNumber: 1 }, actor);
+        expect(run({ type: "ConfirmPick", photoKey: null }, actor, history)).toEqual({ ok: false, reason: "self-oversight" });
+        expect(run({ type: "ConfirmPick", photoKey: "opened-1" }, actor, history)).toEqual({ ok: false, reason: "self-oversight" });
+      }
+      // And a plain player is never allowed to confirm at all.
+      expect(run({ type: "ConfirmPick", photoKey: null }, ann, pickedGift2())).toEqual({ ok: false, reason: "not-permitted" });
+    });
+
+    it("refuses to pick a gift that has already been opened", () => {
+      const afterConfirm = play(pickedGift2(), { type: "ConfirmPick", photoKey: "opened-2" }, helper1);
+      expect(run({ type: "PickGift", giftNumber: 2 }, bo, afterConfirm)).toEqual({ ok: false, reason: "gift-already-opened" });
+      expect(run({ type: "PickGift", giftNumber: 3 }, bo, afterConfirm).ok).toBe(true);
+    });
+  });
+
+  describe("the turn clock", () => {
+    const helper1: Actor = { memberId: "helper-1", role: "helper" };
+    const pickAt = new Date("2026-12-08T10:00:00Z");
+    const confirmAt = new Date("2026-12-09T14:00:00Z");
+
+    function playAt(history: GameEvent[], command: Command, actor: Actor, when: Date): GameEvent[] {
+      const result = decide({ history, command, version: history.length, actor, now: when });
+      if (!result.ok) throw new Error(`unexpected rejection: ${result.reason}`);
+      return [...history, ...result.events];
+    }
+
+    it("runs from the start of a turn, stops at the pick, and starts again only for the next player at confirmation", () => {
+      const started = deriveBoard(drawnGame());
+      expect(started).toMatchObject({ turnHolder: "p-ann", turnStartedAt: at, turnClockRunning: true });
+
+      const picked = playAt(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann, pickAt);
+      expect(deriveBoard(picked)).toMatchObject({ turnHolder: "p-ann", turnStartedAt: at, turnClockRunning: false });
+
+      // Days may pass while the gift waits to be opened: nothing starts for the next player until it is confirmed.
+      const confirmed = playAt(picked, { type: "ConfirmPick", photoKey: null }, helper1, confirmAt);
+      expect(deriveBoard(confirmed)).toMatchObject({
+        turnHolder: "p-bo",
+        turnStartedAt: confirmAt.toISOString(),
+        turnClockRunning: true,
+      });
+    });
+
+    it("has no clock before the draw", () => {
+      expect(deriveBoard([created])).toMatchObject({ turnStartedAt: null, turnClockRunning: false });
+    });
+  });
+
+  describe("stale actions", () => {
+    const helper1: Actor = { memberId: "helper-1", role: "helper" };
+
+    it("rejects a second confirmation of the same pick and shows the board as it now stands", () => {
+      const picked = play(drawnGame(), { type: "PickGift", giftNumber: 2 }, ann);
+      const seenByBoth = picked.length;
+      const confirmed = play(picked, { type: "ConfirmPick", photoKey: "opened-2" }, helper1);
+
+      const second = decide({ history: confirmed, command: { type: "ConfirmPick", photoKey: null }, version: seenByBoth, actor: host, now });
+      expect(second).toMatchObject({ ok: false, reason: "stale-version" });
+      if (second.ok || second.reason !== "stale-version") return;
+      expect(second.board.pendingPick).toBeNull();
+      expect(second.board.turnHolder).toBe("p-bo");
+      expect(second.board.gifts.find((g) => g.number === 2)).toMatchObject({ opened: true, holder: "p-ann" });
+    });
+
+    it("rejects a pick made from a board that has since changed, and shows the latest board", () => {
+      const before = drawnGame();
+      const seen = before.length;
+      const changed = play(before, { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" }, helper1);
+
+      const stale = decide({ history: changed, command: { type: "PickGift", giftNumber: 1 }, version: seen, actor: ann, now });
+      expect(stale).toMatchObject({ ok: false, reason: "stale-version" });
+      if (stale.ok || stale.reason !== "stale-version") return;
+      expect(stale.board.version).toBe(seen + 1);
+      expect(stale.board.gifts[0]?.altText).toBe("A tall red box");
+    });
+
+    it("shows the pending pick on the latest board when someone acts on a board from before it", () => {
+      const before = drawnGame();
+      const seen = before.length;
+      const picked = play(before, { type: "PickGift", giftNumber: 3 }, ann);
+
+      const stale = decide({ history: picked, command: { type: "ConfirmPick", photoKey: null }, version: seen, actor: helper1, now });
+      expect(stale).toMatchObject({ ok: false, reason: "stale-version", board: { pendingPick: { memberId: "p-ann", giftNumber: 3 } } });
+    });
+  });
+
+  describe("the end of the draw order", () => {
+    const helper1: Actor = { memberId: "helper-1", role: "helper" };
+    const cy: Actor = { memberId: "p-cy", role: "player" };
+
+    /** Ann and Bo have picked and been confirmed; it is Cy's turn, the last in the draw order. */
+    function cyToPick(): GameEvent[] {
+      let history = play(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann);
+      history = play(history, { type: "ConfirmPick", photoKey: "opened-1" }, helper1);
+      history = play(history, { type: "PickGift", giftNumber: 2 }, bo);
+      return history;
+    }
+
+    it("makes the next turn the last regular turn when it belongs to the last player in the draw order", () => {
+      const history = cyToPick();
+      expect(deriveBoard(history).finalSwapFrozen).toBe(false);
+
+      const result = run({ type: "ConfirmPick", photoKey: "opened-2" }, helper1, history);
+      expect(result).toMatchObject({
+        ok: true,
+        events: [{ type: "PickConfirmed", memberId: "p-bo", giftNumber: 2 }, { type: "LastRegularTurnStarted", memberId: "p-cy", at }],
+      });
+      if (!result.ok) return;
+      expect(deriveBoard([...history, ...result.events])).toMatchObject({ turnHolder: "p-cy", finalSwapFrozen: true, turnClockRunning: true });
+    });
+
+    it("ends the regular turns when the last player's pick is confirmed, leaving nobody up and no clock running", () => {
+      let history = play(cyToPick(), { type: "ConfirmPick", photoKey: "opened-2" }, helper1);
+      history = play(history, { type: "PickGift", giftNumber: 3 }, cy);
+
+      const result = run({ type: "ConfirmPick", photoKey: null }, helper1, history);
+      expect(result).toMatchObject({
+        ok: true,
+        events: [{ type: "PickConfirmed", memberId: "p-cy", giftNumber: 3 }, { type: "RegularTurnsEnded", at }],
+      });
+      if (!result.ok) return;
+      const board = deriveBoard([...history, ...result.events]);
+      expect(board).toMatchObject({ turnHolder: null, pendingPick: null, turnClockRunning: false, turnStartedAt: null });
+      expect(board.gifts.every((g) => g.opened)).toBe(true);
+    });
+  });
+
+  describe("photos of opened gifts", () => {
+    const helper1: Actor = { memberId: "helper-1", role: "helper" };
+
+    it("lets server code read where each opened gift's photo is stored, and nothing for a placeholder", () => {
+      let history = play(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann);
+      history = play(history, { type: "ConfirmPick", photoKey: "secret-opened-1" }, helper1);
+      history = play(history, { type: "PickGift", giftNumber: 3 }, bo);
+      history = play(history, { type: "ConfirmPick", photoKey: null }, helper1);
+
+      expect([...openedGiftPhotos(history)]).toEqual([[1, "secret-opened-1"]]);
+    });
+
+    it("keeps the storage key off the board that players see", () => {
+      let history = play(drawnGame(), { type: "PickGift", giftNumber: 1 }, ann);
+      history = play(history, { type: "ConfirmPick", photoKey: "secret-opened-1" }, helper1);
+      expect(JSON.stringify(deriveBoard(history))).not.toContain("secret-opened-1");
+    });
   });
 });
