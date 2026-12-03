@@ -224,6 +224,10 @@ export const STEAL_REJECTION_MESSAGES: Record<StealRejection, string> = {
   "chain-limit-reached": "This turn has reached its limit of steals. Pick an unopened gift instead.",
 };
 
+export function isStealRejection(reason: string): reason is StealRejection {
+  return Object.hasOwn(STEAL_REJECTION_MESSAGES, reason);
+}
+
 export type Rejection =
   | StealRejection
   | "name-required"

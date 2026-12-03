@@ -28,6 +28,9 @@ _Avoid_: Reservation, claim
 Taking an opened, unlocked gift from the player who holds it. It completes immediately, and the player stolen from acts next, after which the order resumes.
 _Avoid_: Swap, trade, take
 
+**Chain**:
+One regular turn and the **Steals** that follow from it, ending when someone opens a gift. The draw order then resumes after the player whose regular turn began it.
+
 **Lock**:
 The state a gift reaches when it has been stolen as many times as the steal limit allows; a locked gift can no longer be stolen or swapped.
 _Avoid_: Freeze, protect

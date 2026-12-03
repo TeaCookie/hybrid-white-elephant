@@ -660,6 +660,13 @@ describe("stealing a gift", () => {
     });
   });
 
+  it("explains a gift number that is not one", async () => {
+    await startGame();
+    const response = await steal(order[0]!, "1");
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "unknown-gift", message: "That gift isn't in this game." });
+  });
+
   it("rejects a stale steal with the latest dashboard", async () => {
     await startGame();
     const [first, second] = order as [Seat, Seat];

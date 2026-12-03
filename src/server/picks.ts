@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, STEAL_REJECTION_MESSAGES, type Actor, type Command, type StealRejection } from "@/engine";
+import { decide, deriveBoard, isStealRejection, STEAL_REJECTION_MESSAGES, type Actor, type Command } from "@/engine";
 import { gameEvents, games } from "@/db/schema";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
@@ -50,7 +50,10 @@ async function turnAction(
     return json({ error: "invalid-version" }, 400);
   }
   const giftNumber = body.giftNumber;
-  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return json({ error: "unknown-gift" }, 422);
+  // A refused steal says why in plain language; a refused pick carries only its code.
+  const refusal = (reason: string) =>
+    json({ error: reason, ...(type === "StealGift" && isStealRejection(reason) ? { message: STEAL_REJECTION_MESSAGES[reason] } : {}) }, 422);
+  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return refusal("unknown-gift");
 
   const outcome = await deps.db.transaction(async (tx) => {
     // Locking the game's row makes everything that changes this game take turns, so each action sees the last one's events.
@@ -79,9 +82,7 @@ async function turnAction(
     if (decision.reason === "stale-version") {
       return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
     }
-    // Every way the engine refuses a steal has its explanation.
-    const explanation = type === "StealGift" ? { message: STEAL_REJECTION_MESSAGES[decision.reason as StealRejection] } : {};
-    return json({ error: decision.reason, ...explanation }, 422);
+    return refusal(decision.reason);
   }
   return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
 }
