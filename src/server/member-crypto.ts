@@ -60,12 +60,28 @@ export function verifyOptOutToken(keys: EmailKeys, kind: OptOutKind, memberId: s
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
+/** Which of a gift's two photos a link opens: the wrapped photo it was registered with, or the photo taken when it was opened. */
+export type PhotoVariant = "wrapped" | "opened";
+
+/** The signed text. The wrapped photo's text is unchanged, so links already handed out keep working. */
+function photoUrlMessage(gameId: string, giftNumber: number, expiresAtMs: number, variant: PhotoVariant): string {
+  const base = `${gameId}:${giftNumber}:${expiresAtMs}`;
+  return variant === "opened" ? `${base}:opened` : base;
+}
+
 /**
- * The signature on a gift photo's URL. It binds the game, the gift and the moment the URL stops working, so a
- * URL cannot be pointed at another gift or kept alive longer. Signing the expiry is what makes the URL short-lived.
+ * The signature on a gift photo's URL. It binds the game, the gift, which of its photos it opens and the moment the
+ * URL stops working, so a URL cannot be pointed at another gift or photo, or kept alive longer. Signing the expiry is
+ * what makes the URL short-lived.
  */
-export function photoUrlSignature(keys: EmailKeys, gameId: string, giftNumber: number, expiresAtMs: number): string {
-  return mac(keys, "photo-url", `${gameId}:${giftNumber}:${expiresAtMs}`).toString("base64url");
+export function photoUrlSignature(
+  keys: EmailKeys,
+  gameId: string,
+  giftNumber: number,
+  expiresAtMs: number,
+  variant: PhotoVariant = "wrapped",
+): string {
+  return mac(keys, "photo-url", photoUrlMessage(gameId, giftNumber, expiresAtMs, variant)).toString("base64url");
 }
 
 export function verifyPhotoUrlSignature(
@@ -74,8 +90,9 @@ export function verifyPhotoUrlSignature(
   giftNumber: number,
   expiresAtMs: number,
   signature: string,
+  variant: PhotoVariant = "wrapped",
 ): boolean {
-  const expected = mac(keys, "photo-url", `${gameId}:${giftNumber}:${expiresAtMs}`);
+  const expected = mac(keys, "photo-url", photoUrlMessage(gameId, giftNumber, expiresAtMs, variant));
   const given = Buffer.from(signature, "base64url");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

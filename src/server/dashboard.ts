@@ -1,19 +1,52 @@
-import { deriveBoard } from "@/engine";
+import { deriveBoard, type Board } from "@/engine";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
-import { accessTo, giftView } from "./gifts";
+import { accessTo, giftView, openedPhotoView } from "./gifts";
 import { loadHistory } from "./handlers";
 import { json } from "./http";
 
 /**
- * The read-only dashboard for one game, as every member (and the host) sees it: who is up now, the turn list in draw
- * order, the seed, and every gift with its photo, label, alt text, whether it is opened, who holds it and whether it
- * is locked. Screens poll this every 15 to 30 seconds, so it is never cached and its photo links stay the same
- * between polls. It never carries who brought a gift, where a photo is stored or anyone's email address.
- *
- * Nothing can be picked, held or stolen yet, so every gift is unopened, unheld and unlocked; the turn flow that
- * adds picks and steals fills in those three facts.
+ * The dashboard of one game as every member (and the host) sees it: who is up now, the turn list in draw order, the
+ * seed, and every gift with its photo, label, alt text, whether it is opened, who holds it, whether a pick of it is
+ * pending and whether it is locked. It never carries who brought a gift, where a photo is stored or anyone's email
+ * address. Built from a board and the seats' names, so the same view can come back with an accepted action or with a
+ * stale one.
+ */
+export function dashboardView(deps: Deps, gameId: string, board: Board, names: Map<string, string | null>) {
+  const turnHolder = board.turnHolder;
+  const expires = stablePhotoExpiry(deps.now().getTime());
+  const person = (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
+  const pending = board.pendingPick;
+
+  return {
+    id: gameId,
+    name: board.name,
+    version: board.version,
+    drawn: board.draw !== null,
+    seed: board.draw?.seed ?? null,
+    upNow: turnHolder ? person(turnHolder) : null,
+    pendingPick: pending ? { ...person(pending.memberId), giftNumber: pending.giftNumber } : null,
+    // The clock stops while a pick waits to be opened, and the next player's turn starts at confirmation.
+    turnClockRunning: board.turnClockRunning,
+    turnStartedAt: board.turnStartedAt,
+    turnList: drawPositions(board.draw?.order ?? [], names).map((entry) => ({ ...entry, upNow: entry.memberId === turnHolder })),
+    gifts: board.gifts.map((gift) => ({
+      ...giftView(deps, gameId, gift, expires),
+      opened: gift.opened,
+      pending: pending?.giftNumber === gift.number,
+      holder: gift.holder ? person(gift.holder) : null,
+      photoToFollow: gift.photoToFollow,
+      // The photo taken when the gift was opened: none until then, and none while it is still to follow.
+      openedPhotoUrl: gift.opened && !gift.photoToFollow ? openedPhotoView(deps, gameId, gift.number, expires) : null,
+      locked: false,
+    })),
+  };
+}
+
+/**
+ * The read-only dashboard for one game. Screens poll this every 15 to 30 seconds, so it is never cached and its photo
+ * links stay the same between polls. Nothing can be stolen or locked yet, so no gift is ever locked.
  */
 export async function getDashboard(deps: Deps, request: Request, gameId: string): Promise<Response> {
   const access = await accessTo(deps, request, gameId, false);
@@ -21,26 +54,5 @@ export async function getDashboard(deps: Deps, request: Request, gameId: string)
 
   const board = deriveBoard(await loadHistory(deps.db, gameId));
   const names = await displayNames(deps.db, gameId);
-  const turnHolder = board.turnHolder;
-  const expires = stablePhotoExpiry(deps.now().getTime());
-
-  return json(
-    {
-      id: gameId,
-      name: board.name,
-      version: board.version,
-      drawn: board.draw !== null,
-      seed: board.draw?.seed ?? null,
-      upNow: turnHolder ? { memberId: turnHolder, displayName: names.get(turnHolder) ?? null } : null,
-      turnList: drawPositions(board.draw?.order ?? [], names).map((entry) => ({ ...entry, upNow: entry.memberId === turnHolder })),
-      gifts: board.gifts.map((gift) => ({
-        ...giftView(deps, gameId, gift, expires),
-        opened: false,
-        holder: null,
-        locked: false,
-      })),
-    },
-    200,
-    { "cache-control": "no-store" },
-  );
+  return json(dashboardView(deps, gameId, board, names), 200, { "cache-control": "no-store" });
 }
