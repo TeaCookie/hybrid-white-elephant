@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { asc, isNull } from "drizzle-orm";
 import { games } from "@/db/schema";
-import { runClock } from "./clock";
+import { runClockLocked } from "./clock";
 import type { Deps } from "./deps";
 import { describeError } from "./handlers";
 import { json } from "./http";
@@ -32,14 +32,7 @@ export async function runDailyJob(deps: Deps, request: Request): Promise<Respons
   let failed = 0;
   for (const { id } of active) {
     try {
-      await deps.db.transaction(async (tx) => {
-        const [game] = await tx
-          .select({ id: games.id })
-          .from(games)
-          .where(and(eq(games.id, id), isNull(games.endedAt)))
-          .for("update");
-        if (game) await runClock(tx, id, deps.now(), { reminderLeadMs: REMINDER_LEAD_MS });
-      });
+      await runClockLocked(deps.db, id, deps.now(), { reminderLeadMs: REMINDER_LEAD_MS });
       if (!(await sendTurnEmails(deps, id))) failed++;
     } catch (error) {
       console.error("daily-job: a game failed", describeError(error));

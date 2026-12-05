@@ -92,7 +92,7 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       continue;
     }
 
-    // Checked before the link is replaced, so an email that cannot go leaves any earlier link working.
+    // Checked before the link is replaced, so an email already known to be unable to go leaves any earlier link working.
     if (!(await mayEmail(deps, deps.db, gameId, "invite"))) {
       results.push({ email: address, status: "not-sent" });
       continue;

@@ -24,7 +24,16 @@ Target: Vercel (free plan) with Neon Postgres (free plan).
 
 `vercel.json` runs `GET /api/cron/daily` once a day at 14:00 UTC (on the free plan, any time up to 15:00). It records reminders, pushes overdue turns and sends any turn email still owed. It only runs on the production deployment.
 
-The hour suits offices whose clocks read UTC-8 to UTC-5 with the default 08:00 reminder: the job may record a reminder up to two hours early, and must run before the work day ends. For an office elsewhere, change the schedule so that it runs shortly before the reminder time there.
+**Set the hour for your office.** One daily run cannot suit every timezone. The job may record a reminder up to two hours before a game's reminder time, so with the default 08:00 reminder and 09:00 to 17:00 day, a run starting at 14:00 UTC lands like this:
+
+| Office clocks | Job runs (local) | Reminder in a game nobody is looking at |
+| --- | --- | --- |
+| UTC-8, UTC-7 | 06:00 to 08:00 | before the work day |
+| UTC-6 to UTC-4 | 08:00 to 11:00 | possibly after work starts, still before the deadline |
+| UTC to UTC+1 | 14:00 to 16:00 | in the afternoon |
+| UTC+2 and east | 16:00 onwards | may be missed: the turn can be pushed without one |
+
+New games default to the UTC timezone, so set each game's timezone. For an office outside UTC-8 to UTC-7, change the schedule in `vercel.json` so the job runs shortly before the reminder time there. Dashboard polls also apply the clock, so a game people are looking at is reminded on time.
 
 ## Email budget
 
