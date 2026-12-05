@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, isStealRejection, STEAL_REJECTION_MESSAGES, type Actor, type Command } from "@/engine";
 import { gameEvents, games } from "@/db/schema";
+import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { MAX_PHOTO_BYTES, photoExtension, sniffPhotoType } from "./gift-photos";
 import { staffAccess } from "./gifts";
-import { loadHistory } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
 
@@ -64,7 +64,7 @@ async function turnAction(
       .for("update");
     if (!game) return { kind: "not-found" } as const;
 
-    const history = await loadHistory(tx, gameId);
+    const history = await runClock(tx, gameId, deps.now());
     const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
     const decision = decide({ history, command: { type, giftNumber }, version, actor, now: deps.now() });
     const names = await displayNames(tx, gameId);
@@ -142,7 +142,7 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
         .for("update");
       if (!game) return { kind: "not-found" } as const;
 
-      const history = await loadHistory(tx, gameId);
+      const history = await runClock(tx, gameId, deps.now());
       const decision = decide({ history, command: { type: "ConfirmPick", photoKey }, version, actor: access, now: deps.now() });
       const names = await displayNames(tx, gameId);
       if (!decision.ok) return { kind: "rejected", decision, names } as const;
@@ -163,9 +163,9 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
     if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
     const { decision, names } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
+      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, staff.role === "host") }, 409);
     }
     return json({ error: decision.reason }, 422);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
+  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, staff.role === "host") });
 }

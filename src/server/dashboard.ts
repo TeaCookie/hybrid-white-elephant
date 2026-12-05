@@ -1,9 +1,9 @@
-import { deriveBoard, stealBlock, STEAL_REJECTION_MESSAGES, type Board, type BoardGift } from "@/engine";
+import { deriveBoard, stealBlock, turnClock, STEAL_REJECTION_MESSAGES, type Board, type BoardGift } from "@/engine";
+import { checkClock } from "./clock";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
 import { accessTo, giftView, openedPhotoView } from "./gifts";
-import { loadHistory } from "./handlers";
 import { json } from "./http";
 
 /**
@@ -22,9 +22,9 @@ function stealView(board: Board, gift: BoardGift) {
  * pending, how often it has been stolen, whether it is locked and whether the player who is up may steal it (with the
  * reason if not). It never carries who brought a gift, where a photo is stored or anyone's email
  * address. Built from a board and the seats' names, so the same view can come back with an accepted action or with a
- * stale one.
+ * stale one. Only the host is told (`doubleMissed`) that a player has missed twice.
  */
-export function dashboardView(deps: Deps, gameId: string, board: Board, names: Map<string, string | null>) {
+export function dashboardView(deps: Deps, gameId: string, board: Board, names: Map<string, string | null>, forHost = false) {
   const turnHolder = board.turnHolder;
   const expires = stablePhotoExpiry(deps.now().getTime());
   const person = (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
@@ -41,6 +41,10 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
     // The clock stops while a pick waits to be opened, and the next player's turn starts at confirmation.
     turnClockRunning: board.turnClockRunning,
     turnStartedAt: board.turnStartedAt,
+    turnDeadline: turnClock(board)?.deadline.toISOString() ?? null,
+    // Who is still to take a regular turn after whoever is up, next first. Pushes and the host's moves change it.
+    upNext: board.waiting.map(person),
+    ...(forHost && board.doubleMissed && turnHolder ? { doubleMissed: person(turnHolder) } : {}),
     turnList: drawPositions(board.draw?.order ?? [], names).map((entry) => ({ ...entry, upNow: entry.memberId === turnHolder })),
     gifts: board.gifts.map((gift) => ({
       ...giftView(deps, gameId, gift, expires),
@@ -58,14 +62,14 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
 }
 
 /**
- * The read-only dashboard for one game. Screens poll this every 15 to 30 seconds, so it is never cached and its photo
- * links stay the same between polls.
+ * The dashboard for one game. Screens poll this every 15 to 30 seconds, so it is never cached and its photo
+ * links stay the same between polls. Each poll also applies anything the working-day clock has made due.
  */
 export async function getDashboard(deps: Deps, request: Request, gameId: string): Promise<Response> {
   const access = await accessTo(deps, request, gameId, false);
   if (access instanceof Response) return access;
 
-  const board = deriveBoard(await loadHistory(deps.db, gameId));
+  const board = deriveBoard(await checkClock(deps.db, gameId, deps.now()));
   const names = await displayNames(deps.db, gameId);
-  return json(dashboardView(deps, gameId, board, names), 200, { "cache-control": "no-store" });
+  return json(dashboardView(deps, gameId, board, names, access.role === "host"), 200, { "cache-control": "no-store" });
 }

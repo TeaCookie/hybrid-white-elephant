@@ -1,0 +1,82 @@
+import { randomBytes } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import { decide, deriveBoard, type Command } from "@/engine";
+import { gameEvents, games } from "@/db/schema";
+import { runClock } from "./clock";
+import { dashboardView } from "./dashboard";
+import type { Deps } from "./deps";
+import { displayNames } from "./draw";
+import { json, readObject, UUID } from "./http";
+
+/**
+ * The host picks a gift for a player who missed twice. The form is `{ version, giftNumber }` for a chosen gift or
+ * `{ version, random: true }` for a random one. The pick is then pending until it is opened and confirmed.
+ */
+export function pickForPlayer(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
+  return hostTurnAction(deps, hostId, gameId, request, (body) => {
+    const { giftNumber, random } = body;
+    if (random === true && giftNumber === undefined) return { type: "PickForPlayer", choice: { seed: randomBytes(8).toString("hex") } };
+    if (random === undefined && typeof giftNumber === "number" && Number.isInteger(giftNumber)) {
+      return { type: "PickForPlayer", choice: { giftNumber } };
+    }
+    return "invalid-choice";
+  });
+}
+
+/** The host moves a player within the turn line: `{ version, memberId, position }`, where position 0 is up now. */
+export function moveTurn(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
+  return hostTurnAction(deps, hostId, gameId, request, ({ memberId, position }) => {
+    if (typeof memberId !== "string") return "not-in-turn-order";
+    if (typeof position !== "number") return "invalid-position";
+    return { type: "MoveTurn", memberId, position };
+  });
+}
+
+/** One thing the host does to the current turn: applies anything the clock has made due, decides, and saves. */
+async function hostTurnAction(
+  deps: Deps,
+  hostId: string,
+  gameId: string,
+  request: Request,
+  toCommand: (body: Record<string, unknown>) => Command | string,
+): Promise<Response> {
+  if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
+  const body = await readObject(request);
+  if (!body) return json({ error: "invalid-json" }, 400);
+  const version = body.version;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
+    return json({ error: "invalid-version" }, 400);
+  }
+  const command = toCommand(body);
+
+  const outcome = await deps.db.transaction(async (tx) => {
+    const [game] = await tx
+      .select({ id: games.id })
+      .from(games)
+      .where(and(eq(games.id, gameId), eq(games.hostId, hostId), isNull(games.endedAt)))
+      .for("update");
+    if (!game) return { kind: "not-found" } as const;
+    if (typeof command === "string") return { kind: "invalid", error: command } as const;
+
+    const history = await runClock(tx, gameId, deps.now());
+    const decision = decide({ history, command, version, actor: { memberId: hostId, role: "host" }, now: deps.now() });
+    const names = await displayNames(tx, gameId);
+    if (!decision.ok) return { kind: "rejected", decision, names } as const;
+
+    await tx.insert(gameEvents).values(
+      decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
+    );
+    return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+  });
+
+  if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+  if (outcome.kind === "invalid") return json({ error: outcome.error }, 422);
+  if (outcome.kind === "rejected") {
+    const { decision, names } = outcome;
+    if (decision.reason === "stale-version") {
+      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, true) }, 409);
+    }
+    return json({ error: decision.reason }, 422);
+  }
+  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, true) });
+}

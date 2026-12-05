@@ -195,6 +195,11 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: null,
+      waiting: [],
+      turnRules: null,
+      reminded: false,
+      doubleMissed: false,
+      misses: {},
       pendingPick: null,
       chain: null,
       lastStolenFrom: {},
@@ -216,6 +221,11 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: null,
+      waiting: [],
+      turnRules: null,
+      reminded: false,
+      doubleMissed: false,
+      misses: {},
       pendingPick: null,
       chain: null,
       lastStolenFrom: {},
@@ -237,6 +247,11 @@ describe("engine: board derived from the event log", () => {
       gifts: [],
       draw: null,
       turnHolder: "player-2",
+      waiting: [],
+      turnRules: DEFAULT_RULES,
+      reminded: false,
+      doubleMissed: false,
+      misses: {},
       pendingPick: null,
       chain: { startedBy: "player-2", steals: [] },
       lastStolenFrom: {},
@@ -482,6 +497,8 @@ describe("engine: permission table", () => {
     RegisterGift: { type: "RegisterGift", broughtBy: "player-2", photoKey: "photo-1" },
     SetGiftAltText: { type: "SetGiftAltText", giftNumber: 1, altText: "A tall red box" },
     RunDraw: { type: "RunDraw", seed: "any-seed", players: ["player-2"] },
+    PickForPlayer: { type: "PickForPlayer", choice: { giftNumber: 1 } },
+    MoveTurn: { type: "MoveTurn", memberId: "player-2", position: 0 },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -495,6 +512,8 @@ describe("engine: permission table", () => {
     RegisterGift: { host: true, helper: true, player: false },
     SetGiftAltText: { host: true, helper: true, player: false },
     RunDraw: { host: true, helper: false, player: false },
+    PickForPlayer: { host: true, helper: false, player: false },
+    MoveTurn: { host: true, helper: false, player: false },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };
