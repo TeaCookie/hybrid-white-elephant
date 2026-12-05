@@ -221,3 +221,17 @@ describe("engine: the host moves a turn", () => {
     expect(refusal(picked, { type: "MoveTurn", memberId: "c", position: 1 })).toBeNull();
   });
 });
+
+describe("engine: a reminder recorded ahead of time", () => {
+  const lead = { reminderLeadMs: 2 * 60 * 60 * 1000 };
+  const types = (time: string) => clockEvents(game(), new Date(time), lead).map((event) => event.type);
+
+  it("is due within the lead before the reminder time, and not before it", () => {
+    expect(types("2026-12-07T05:59:00Z")).toEqual([]);
+    expect(types("2026-12-07T06:00:00Z")).toEqual(["ReminderDue"]);
+  });
+
+  it("never brings a push forward", () => {
+    expect(types("2026-12-07T16:59:00Z")).toEqual(["ReminderDue"]);
+  });
+});

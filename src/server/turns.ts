@@ -8,6 +8,7 @@ import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
+import { sendTurnEmails } from "./turn-emails";
 
 /**
  * The host picks a gift for a player who missed twice. The form is `{ version, giftNumber }` for a chosen gift or
@@ -69,6 +70,8 @@ async function hostTurnAction(
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+  // Even a refused action may have saved what the clock had made due.
+  await sendTurnEmails(deps, gameId);
   if (outcome.kind === "invalid") return json({ error: outcome.error }, 422);
   if (outcome.kind === "rejected") {
     const { decision, names } = outcome;

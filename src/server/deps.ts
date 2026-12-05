@@ -13,4 +13,6 @@ export type Deps = {
   baseUrl: string;
   /** Secrets for encrypting and looking up members' email addresses. Never logged. */
   emailKeys: EmailKeys;
+  /** What the scheduler must present to run the daily job. Without it the job refuses everyone. */
+  cronSecret?: string;
 };

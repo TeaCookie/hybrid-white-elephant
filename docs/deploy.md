@@ -11,6 +11,7 @@ Target: Vercel (free plan) with Neon Postgres (free plan).
    - `APP_URL`: the public origin used in emailed links, e.g. `https://<your-app>.vercel.app` (falls back to Vercel's production domain if unset).
    - `RESEND_API_KEY` and `EMAIL_FROM`: a Resend API key and a verified sender such as `Hybrid White Elephant <hello@yourdomain>`.
    - `EMAIL_ENCRYPTION_KEY` and `EMAIL_LOOKUP_KEY`: two different secrets protecting players' email addresses (one encrypts them, the other makes the lookup hash and opt-out links). Each is 32 random bytes, base64-encoded: `openssl rand -base64 32`. Keep them out of logs and backups; losing the encryption key makes stored addresses unreadable, and changing the lookup key breaks existing opt-out links and duplicate-invite detection.
+   - `CRON_SECRET`: a long random string (`openssl rand -hex 32`). Vercel sends it when it runs the daily job; without it the job refuses to run.
 5. Apply migrations to the Neon database from your machine:
 
    ```bash
@@ -18,6 +19,16 @@ Target: Vercel (free plan) with Neon Postgres (free plan).
    ```
 
 6. Deploy. Check `https://<your-app>.vercel.app/api/health`: it should return `{"status":"ok"}`.
+
+## Daily job
+
+`vercel.json` runs `GET /api/cron/daily` once a day at 14:00 UTC (on the free plan, any time up to 15:00). It records reminders, pushes overdue turns and sends any turn email still owed. It only runs on the production deployment.
+
+The hour suits offices whose clocks read UTC-8 to UTC-5 with the default 08:00 reminder: the job may record a reminder up to two hours early, and must run before the work day ends. For an office elsewhere, change the schedule so that it runs shortly before the reminder time there.
+
+## Email budget
+
+At most 100 emails a day (UTC) are assumed available. Sign-in codes are never held back; "it's your turn" stops at 80 sent and everything else at 60. Host account emails (verification, password reset) are not counted. The limits are in `src/server/email-policy.ts`. The host turns each type of email on or off per game with `PUT /api/games/<id>/email-flags`.
 
 ## Gift photos
 

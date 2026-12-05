@@ -62,6 +62,7 @@ export function productionDeps(): Deps {
     get baseUrl() {
       return productionBaseUrl();
     },
+    cronSecret: process.env.CRON_SECRET,
     get emailKeys() {
       return productionEmailKeys();
     },

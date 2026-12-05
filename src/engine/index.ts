@@ -205,6 +205,8 @@ export type Board = {
   waiting: string[];
   /** The rules the current turn started under; they set its deadline. Null when no turn is under way. */
   turnRules: Rules | null;
+  /** The board version at which the current turn began: it tells one turn from another. Null when no turn is under way. */
+  turnVersion: number | null;
   /** Whether the reminder for the current turn has been recorded. */
   reminded: boolean;
   /** Whether the current turn is a second miss waiting on the host. */
@@ -491,7 +493,7 @@ export function shuffleWithSeed<T>(items: readonly T[], seed: string): T[] {
 
 /** What changes whenever the action passes to someone: their clock starts under the rules now in force. */
 function newTurn(board: Board, memberId: string, at: string) {
-  return { turnHolder: memberId, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
+  return { turnHolder: memberId, turnVersion: board.version + 1, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
 }
 
 /**
@@ -523,6 +525,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     draw: null,
     turnHolder: null,
     waiting: [],
+    turnVersion: null,
     turnRules: null,
     reminded: false,
     doubleMissed: false,
@@ -633,7 +636,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         board = { ...board, ...regularTurn(board, event.memberId, event.at) };
         break;
       case "RegularTurnsEnded":
-        board = { ...board, turnHolder: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false, chain: null };
+        board = { ...board, turnHolder: null, turnVersion: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false, chain: null };
         break;
       case "LastRegularTurnStarted":
         board = { ...board, ...regularTurn(board, event.memberId, event.at), finalSwapFrozen: true };
@@ -932,8 +935,10 @@ export function turnClock(board: Board): TurnClock | null {
  * What the clock has made due by `now`: a reminder, a push to the end of the order, or a second-miss flag. It needs no
  * actor or version, and is safe to run at any time and any number of times: once its events are in the history it
  * returns nothing for them again. However late it runs, it pushes at most one player, whose successor starts afresh.
+ * `reminderLeadMs` lets a check that will not come round again for a day record a reminder slightly early; it never
+ * brings a deadline forward.
  */
-export function clockEvents(history: readonly GameEvent[], now: Date): GameEvent[] {
+export function clockEvents(history: readonly GameEvent[], now: Date, { reminderLeadMs = 0 } = {}): GameEvent[] {
   const board = deriveBoard(history);
   const clock = turnClock(board);
   const memberId = board.turnHolder;
@@ -944,6 +949,6 @@ export function clockEvents(history: readonly GameEvent[], now: Date): GameEvent
     const line = [...board.waiting, memberId];
     return [{ type: "TurnPushed", memberId, at }, turnStart(line, line[0]!, at)];
   }
-  if (now >= clock.reminderAt && !board.reminded) return [{ type: "ReminderDue", memberId, at }];
+  if (now.getTime() >= clock.reminderAt.getTime() - reminderLeadMs && !board.reminded) return [{ type: "ReminderDue", memberId, at }];
   return [];
 }

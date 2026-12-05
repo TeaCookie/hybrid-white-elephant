@@ -11,6 +11,7 @@ import { staffAccess } from "./gifts";
 import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
+import { sendTurnEmails } from "./turn-emails";
 
 /** Room for the form's own framing around the largest photo. */
 const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
@@ -76,6 +77,8 @@ async function turnAction(
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+  // Even a refused action may have saved what the clock had made due.
+  await sendTurnEmails(deps, gameId);
   if (outcome.kind === "rejected") {
     const { decision, names } = outcome;
     if (decision.reason === "stale-version") {
@@ -154,6 +157,7 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
     throw error;
   }
 
+  if (outcome.kind !== "not-found") await sendTurnEmails(deps, gameId);
   if (outcome.kind !== "saved") {
     // Nothing was confirmed, so the photo that came with it is not kept.
     await discardPhoto();
