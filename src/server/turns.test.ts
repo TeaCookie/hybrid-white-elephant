@@ -137,10 +137,11 @@ async function pick(who: Seat, giftNumber: unknown, version?: number) {
   return pickGift(deps, withCookie(who.cookie, `/api/games/${gameId}/picks`, "POST", JSON.stringify({ giftNumber, version: based })), gameId);
 }
 
-const MONDAY_AFTER = new Date("2026-12-14T09:00:00Z");
-// START is Tuesday 9:00, so the first deadline is Wednesday 9:00.
-const WEDNESDAY = new Date("2026-12-09T09:00:00Z");
-const THURSDAY = new Date("2026-12-10T09:00:00Z");
+const AFTER_DOUBLE_MISS = new Date("2026-12-17T17:00:00Z");
+// START is Tuesday 9:00, so the first deadline is the end of Wednesday.
+const WEDNESDAY = new Date("2026-12-09T17:00:00Z");
+// A push at the end of Wednesday starts the next turn counting on Thursday, so it is due at the end of Friday.
+const FRIDAY = new Date("2026-12-11T17:00:00Z");
 
 async function pushes() {
   const rows = await deps.db.select().from(gameEvents);
@@ -155,8 +156,8 @@ async function asHost(handler: typeof moveTurn, body: Record<string, unknown>, h
 /** One player left to miss: the draw has run and every deadline up to a second miss has passed. */
 async function doubleMiss() {
   await startGame();
-  for (const day of ["09", "10", "11", "14"]) {
-    now = new Date(`2026-12-${day}T09:00:00Z`);
+  for (const day of ["09", "11", "15", "17"]) {
+    now = new Date(`2026-12-${day}T17:00:00Z`);
     await dashboard();
   }
 }
@@ -170,7 +171,7 @@ describe("the working-day clock", () => {
 
     expect(view.upNow?.memberId).toBe(order[1]!.id);
     expect(view.upNext.map((p) => p.memberId)).toEqual([order[2]!.id, order[0]!.id]);
-    expect(view.turnDeadline).toBe(THURSDAY.toISOString());
+    expect(view.turnDeadline).toBe(FRIDAY.toISOString());
   });
 
   it("never applies a push twice when polls arrive together", async () => {
@@ -206,7 +207,7 @@ describe("the working-day clock", () => {
 describe("the host picking for a player", () => {
   it.each([[{ giftNumber: 2 }], [{ random: true }]])("leaves the pick pending (%o)", async (choice) => {
     await doubleMiss();
-    now = MONDAY_AFTER;
+    now = AFTER_DOUBLE_MISS;
 
     const response = await asHost(pickForPlayer, choice);
 

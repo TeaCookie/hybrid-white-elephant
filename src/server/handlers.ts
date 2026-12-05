@@ -37,6 +37,17 @@ export async function health(deps: Deps): Promise<Response> {
   }
 }
 
+/** Appends events after a game's history and returns the longer history. The caller holds the lock on the game's row. */
+export async function appendEvents(
+  tx: Pick<Transaction, "insert">,
+  gameId: string,
+  history: readonly GameEvent[],
+  events: readonly GameEvent[],
+): Promise<GameEvent[]> {
+  await tx.insert(gameEvents).values(events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })));
+  return [...history, ...events];
+}
+
 export async function loadHistory(db: Pick<Transaction, "select">, gameId: string): Promise<GameEvent[]> {
   const rows = await db
     .select({ payload: gameEvents.payload })

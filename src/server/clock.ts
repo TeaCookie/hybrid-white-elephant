@@ -1,8 +1,8 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { clockEvents, type GameEvent } from "@/engine";
 import type { Db } from "@/db/client";
-import { gameEvents, games } from "@/db/schema";
-import { loadHistory } from "./handlers";
+import { games } from "@/db/schema";
+import { appendEvents, loadHistory } from "./handlers";
 
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
 
@@ -14,8 +14,7 @@ export async function runClock(tx: Transaction, gameId: string, now: Date): Prom
   const history = await loadHistory(tx, gameId);
   const due = clockEvents(history, now);
   if (due.length === 0) return history;
-  await tx.insert(gameEvents).values(due.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })));
-  return [...history, ...due];
+  return appendEvents(tx, gameId, history, due);
 }
 
 /**

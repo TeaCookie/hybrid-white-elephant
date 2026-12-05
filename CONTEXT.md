@@ -31,6 +31,22 @@ _Avoid_: Swap, trade, take
 **Chain**:
 One regular turn and the **Steals** that follow from it, ending when someone opens a gift. The draw order then resumes after the player whose regular turn began it.
 
+**Turn order**:
+Who is up now and who is still to take a regular turn, next first. It starts as the draw order; a **Push** or the **Host** moving a turn changes it, and **Draw positions** stay as they were.
+_Avoid_: Queue, line
+
+**Deadline**:
+The end of the work day, in the game's timezone, by which the player who is up must pick or steal: one working day after their turn starts counting, unless the **Rules** say otherwise. A turn begun outside working hours starts counting at the next working time.
+_Avoid_: Timeout, expiry
+
+**Push**:
+Moving a player who missed their **Deadline** to the end of the **Turn order**.
+_Avoid_: Skip
+
+**Double miss**:
+A missed **Deadline** by a player already pushed and still not having acted. The turn stays theirs and the **Host** is told, and may pick an unopened gift for them.
+_Avoid_: Forfeit, strike
+
 **Lock**:
 The state a gift reaches when it has been stolen as many times as the steal limit allows; a locked gift can no longer be stolen or swapped.
 _Avoid_: Freeze, protect

@@ -94,7 +94,7 @@ export type Command =
    * from `seed`. The pick is pending like any other.
    */
   | { type: "PickForPlayer"; choice: { giftNumber: number } | { seed: string } }
-  /** The host moves a player within the turn line. Position 0 is up now; 1 is next. */
+  /** The host moves a player within what is left of the turn order. Position 0 is up now; 1 is next. */
   | { type: "MoveTurn"; memberId: string; position: number };
 
 export type CommandType = Command["type"];
@@ -121,7 +121,10 @@ export type GameEvent =
   | { type: "TurnPushed"; memberId: string; at: string }
   /** The turn holder missed again after a push. The turn stays theirs and the host is told. */
   | { type: "TurnDoubleMissed"; memberId: string; at: string }
-  /** The host changed the turn line. `waiting` is the new line behind whoever is up. */
+  /**
+   * The host changed the turn order. `waiting` is the new list still to play; when someone new is up it includes them,
+   * and the turn-start event that follows takes them out.
+   */
   | { type: "TurnMoved"; memberId: string; waiting: string[]; at: string }
   /** The pending pick was opened and confirmed by someone other than the picker. The gift now belongs to the picker. */
   | { type: "PickConfirmed"; memberId: string; giftNumber: number; confirmedBy: string; photoKey: string | null; at: string }
@@ -491,9 +494,12 @@ function newTurn(board: Board, memberId: string, at: string) {
   return { turnHolder: memberId, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
 }
 
-/** A regular turn: the player leaves the line and a new chain begins. */
+/**
+ * A regular turn: the player leaves the turn order's waiting list. A new chain begins, unless a push or a move handed
+ * on a turn before anyone opened a gift: then the chain's steals still count.
+ */
 function regularTurn(board: Board, memberId: string, at: string) {
-  return { ...newTurn(board, memberId, at), waiting: board.waiting.filter((id) => id !== memberId), chain: { startedBy: memberId, steals: [] } };
+  return { ...newTurn(board, memberId, at), waiting: board.waiting.filter((id) => id !== memberId), chain: { startedBy: memberId, steals: board.chain?.steals ?? [] } };
 }
 
 function without(record: Record<string, number>, key: string): Record<string, number> {
@@ -501,9 +507,9 @@ function without(record: Record<string, number>, key: string): Record<string, nu
   return rest;
 }
 
-/** The event that gives `next` a regular turn, where `line` is everyone waiting, `next` included. */
-function turnStart(line: readonly string[], next: string, at: string): GameEvent {
-  const last = line.every((id) => id === next);
+/** The event that gives `next` a regular turn, where `waiting` is everyone still to play, `next` included. */
+function turnStart(waiting: readonly string[], next: string, at: string): GameEvent {
+  const last = waiting.every((id) => id === next);
   return { type: last ? "LastRegularTurnStarted" : "TurnStarted", memberId: next, at };
 }
 
@@ -588,6 +594,8 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         board = {
           ...board,
           pendingPick: null,
+          // Opening a gift ends the chain.
+          chain: null,
           gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, holder: event.memberId, photoToFollow: event.photoKey === null } : g)),
         };
         break;
@@ -835,8 +843,8 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       line.splice(command.position, 0, command.memberId);
       const [next, ...waiting] = line as [string, ...string[]];
       if (next === holder) return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting, at }] };
-      const behind = [next, ...waiting];
-      return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting: behind, at }, turnStart(behind, next, at)] };
+      // The new holder stays in the waiting list until their turn-start event takes them out of it.
+      return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting: line, at }, turnStart(line, next, at)] };
     }
     case "ConfirmPick": {
       const pick = board.pendingPick;
@@ -903,8 +911,9 @@ export type TurnClock = { reminderAt: Date; deadline: Date };
 
 /**
  * When the current turn's reminder and deadline fall, or null when no clock is running. The turn counts from the first
- * working time at or after it began. The deadline is that same time of day the set number of working days later; the
- * reminder is on the first working morning after the day it began counting.
+ * working time at or after it began. The deadline is the end of the work day the set number of working days after that
+ * one, so it depends only on dates and never drifts with the minute a check happened to run; the reminder is on the first
+ * working morning after the day it began counting.
  */
 export function turnClock(board: Board): TurnClock | null {
   const rules = board.turnRules;
@@ -913,11 +922,9 @@ export function turnClock(board: Board): TurnClock | null {
   const reminderDay = nextWorkingDay(start, rules);
   let day = reminderDay;
   for (let i = 1; i < rules.deadlineWorkingDays; i++) day = nextWorkingDay(day, rules);
-  const deadline = new Date(start);
-  deadline.setUTCFullYear(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
   return {
     reminderAt: fromWallTime(atTimeOfDay(reminderDay, rules.reminderTime), rules.timezone),
-    deadline: fromWallTime(deadline, rules.timezone),
+    deadline: fromWallTime(atTimeOfDay(day, rules.workingHours.end), rules.timezone),
   };
 }
 

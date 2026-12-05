@@ -1,11 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, type Command } from "@/engine";
-import { gameEvents, games } from "@/db/schema";
+import { games } from "@/db/schema";
 import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
+import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
 
 /**
@@ -23,7 +24,7 @@ export function pickForPlayer(deps: Deps, hostId: string, gameId: string, reques
   });
 }
 
-/** The host moves a player within the turn line: `{ version, memberId, position }`, where position 0 is up now. */
+/** The host moves a player within what is left of the turn order: `{ version, memberId, position }`, where position 0 is up now. */
 export function moveTurn(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
   return hostTurnAction(deps, hostId, gameId, request, ({ memberId, position }) => {
     if (typeof memberId !== "string") return "not-in-turn-order";
@@ -63,10 +64,8 @@ async function hostTurnAction(
     const names = await displayNames(tx, gameId);
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
-    await tx.insert(gameEvents).values(
-      decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
-    );
-    return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+    const saved = await appendEvents(tx, gameId, history, decision.events);
+    return { kind: "saved", board: deriveBoard(saved), names } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);

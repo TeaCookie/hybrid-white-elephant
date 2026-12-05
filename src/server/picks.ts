@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, isStealRejection, STEAL_REJECTION_MESSAGES, type Actor, type Command } from "@/engine";
-import { gameEvents, games } from "@/db/schema";
+import { games } from "@/db/schema";
 import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { MAX_PHOTO_BYTES, photoExtension, sniffPhotoType } from "./gift-photos";
 import { staffAccess } from "./gifts";
+import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
 
@@ -70,10 +71,8 @@ async function turnAction(
     const names = await displayNames(tx, gameId);
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
-    await tx.insert(gameEvents).values(
-      decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
-    );
-    return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+    const saved = await appendEvents(tx, gameId, history, decision.events);
+    return { kind: "saved", board: deriveBoard(saved), names } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
@@ -147,10 +146,8 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
       const names = await displayNames(tx, gameId);
       if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
-      await tx.insert(gameEvents).values(
-        decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
-      );
-      return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+      const saved = await appendEvents(tx, gameId, history, decision.events);
+      return { kind: "saved", board: deriveBoard(saved), names } as const;
     });
   } catch (error) {
     await discardPhoto();
