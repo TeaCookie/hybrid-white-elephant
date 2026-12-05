@@ -34,11 +34,11 @@ export type Rules = {
   stealLimit: number;
   /** Whether a player who was just stolen from may immediately steal the same gift back. */
   immediateStealBack: boolean;
-  /** Whether a player may steal again from someone they have already stolen from. */
+  /** Whether a player may steal from the same person twice in a row: their previous steal and this one. */
   repeatStealFromSamePerson: boolean;
   /** The most steals in one chain of turns, or null for no cap. */
   maxStealsPerChain: number | null;
-  /** Whether a gift can be locked early. */
+  /** Whether a gift can be locked early. Stored with the rules, but nothing enforces it yet. */
   earlyLocking: boolean;
   /** The share of players, by original draw position, offered the final swap. 0 disables it. */
   finalSwapPercent: number;
@@ -78,6 +78,8 @@ export type Command =
   | { type: "ConfirmPick"; photoKey: string | null }
   /** The turn holder chooses an unopened gift. It stays pending until a helper or the host confirms it. */
   | { type: "PickGift"; giftNumber: number }
+  /** The turn holder takes an opened, unlocked gift from the player who holds it. It completes at once. */
+  | { type: "StealGift"; giftNumber: number }
   /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
   | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
   | { type: "SetGiftAltText"; giftNumber: number; altText: string }
@@ -86,7 +88,14 @@ export type Command =
    * engine sorts them first, so the same seed and the same players always give the same result.
    * `overrideShortGifts` is the host knowingly drawing with fewer gifts than players.
    */
-  | { type: "RunDraw"; seed: string; players: string[]; overrideShortGifts?: boolean };
+  | { type: "RunDraw"; seed: string; players: string[]; overrideShortGifts?: boolean }
+  /**
+   * The host picks an unopened gift for a player who missed twice: either the gift they name, or one chosen at random
+   * from `seed`. The pick is pending like any other.
+   */
+  | { type: "PickForPlayer"; choice: { giftNumber: number } | { seed: string } }
+  /** The host moves a player within what is left of the turn order. Position 0 is up now; 1 is next. */
+  | { type: "MoveTurn"; memberId: string; position: number };
 
 export type CommandType = Command["type"];
 
@@ -105,9 +114,25 @@ export type GameEvent =
    */
   | { type: "DrawRun"; seed: string; order: string[]; overridden: boolean; at: string }
   /** The turn holder's choice of an unopened gift, held until someone else confirms it. */
-  | { type: "GiftPicked"; memberId: string; giftNumber: number; at: string }
+  | { type: "GiftPicked"; memberId: string; giftNumber: number; at: string; byHost?: { seed: string | null } }
+  /** The turn holder has had no action by the next working morning. Recorded once per turn. */
+  | { type: "ReminderDue"; memberId: string; at: string }
+  /** The turn holder missed their deadline and went to the end of the turn order. Their draw position is unchanged. */
+  | { type: "TurnPushed"; memberId: string; at: string }
+  /** The turn holder missed again after a push. The turn stays theirs and the host is told. */
+  | { type: "TurnDoubleMissed"; memberId: string; at: string }
+  /**
+   * The host changed the turn order. `waiting` is the new list still to play; when someone new is up it includes them,
+   * and the turn-start event that follows takes them out.
+   */
+  | { type: "TurnMoved"; memberId: string; waiting: string[]; at: string }
   /** The pending pick was opened and confirmed by someone other than the picker. The gift now belongs to the picker. */
   | { type: "PickConfirmed"; memberId: string; giftNumber: number; confirmedBy: string; photoKey: string | null; at: string }
+  /**
+   * A gift passed from `fromMemberId` to `memberId`, and `fromMemberId` acts next. `locked` records whether this steal
+   * locked the gift under the rules in force at the time, so a later rule change never re-reads it.
+   */
+  | { type: "GiftStolen"; memberId: string; fromMemberId: string; giftNumber: number; locked: boolean; at: string }
   /** Emitted by the draw for the first player; later turns come from the turn flow. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
@@ -135,6 +160,10 @@ export type BoardGift = {
   opened: boolean;
   /** The member holding the gift, or null while it is unopened. */
   holder: string | null;
+  /** How many times the gift has been stolen. */
+  stealCount: number;
+  /** True once a steal reached the steal limit: the gift can no longer be stolen. */
+  locked: boolean;
   /** True when the gift was opened with a placeholder and its photo has not been added yet. */
   photoToFollow: boolean;
 };
@@ -151,6 +180,15 @@ export type Draw = { seed: string; order: string[]; overridden: boolean };
 /** A player's choice of an unopened gift, not yet opened and confirmed by a helper or the host. */
 export type PendingPick = { memberId: string; giftNumber: number };
 
+/** One completed steal: `memberId` took the gift from `fromMemberId`. */
+export type Steal = { memberId: string; fromMemberId: string; giftNumber: number };
+
+/**
+ * A regular turn and the steals that follow from it. `startedBy` is the player whose regular turn began it; the draw
+ * order resumes after them once someone in the chain opens a gift.
+ */
+export type Chain = { startedBy: string; steals: Steal[] };
+
 export type Board = {
   created: boolean;
   name: string | null;
@@ -163,8 +201,22 @@ export type Board = {
   draw: Draw | null;
   /** The member whose turn it is, or null when no turn is under way. */
   turnHolder: string | null;
+  /** Players whose regular turn is still to come, next first. */
+  waiting: string[];
+  /** The rules the current turn started under; they set its deadline. Null when no turn is under way. */
+  turnRules: Rules | null;
+  /** Whether the reminder for the current turn has been recorded. */
+  reminded: boolean;
+  /** Whether the current turn is a second miss waiting on the host. */
+  doubleMissed: boolean;
+  /** Deadlines each player has missed since they last picked or stole, by member id. */
+  misses: Record<string, number>;
   /** The pick waiting to be opened and confirmed, or null when there is none. */
   pendingPick: PendingPick | null;
+  /** The chain under way, or null when no turn is. */
+  chain: Chain | null;
+  /** Whom each player took from in their most recent steal, by the thief's member id. */
+  lastStolenFrom: Record<string, string>;
   /** When the current turn started, or null when no turn is under way. A pick does not restart it. */
   turnStartedAt: string | null;
   /**
@@ -182,19 +234,43 @@ export type Board = {
   finalSwapFrozen: boolean;
 };
 
+/** Why a steal of an opened gift is against the locks or the rules. */
+export type StealBlock = "gift-locked" | "steal-back-not-allowed" | "repeat-steal-not-allowed" | "chain-limit-reached";
+
+export type StealRejection = StealBlock | "not-your-turn" | "pick-already-pending" | "unknown-gift" | "gift-not-opened" | "own-gift";
+
+/** What a player is told when a steal is refused. */
+export const STEAL_REJECTION_MESSAGES: Record<StealRejection, string> = {
+  "not-your-turn": "It isn't your turn.",
+  "pick-already-pending": "Your pick is waiting to be opened, so you can't steal now.",
+  "unknown-gift": "That gift isn't in this game.",
+  "gift-not-opened": "This gift hasn't been opened yet, so it can't be stolen. You can pick it instead.",
+  "own-gift": "You already hold this gift.",
+  "gift-locked": "This gift is locked: it reached the steal limit, so it can't be stolen again.",
+  "steal-back-not-allowed": "You can't steal this gift straight back from the player who just took it from you.",
+  "repeat-steal-not-allowed": "You can't steal from the same player twice in a row.",
+  "chain-limit-reached": "This turn has reached its limit of steals. Pick an unopened gift instead.",
+};
+
+export function isStealRejection(reason: string): reason is StealRejection {
+  return Object.hasOwn(STEAL_REJECTION_MESSAGES, reason);
+}
+
 export type Rejection =
+  | StealRejection
   | "name-required"
   | "already-created"
   | "game-not-created"
   | "member-required"
   | "already-helper"
   | "no-pending-pick"
-  | "not-your-turn"
-  | "pick-already-pending"
+  | "not-double-missed"
+  | "no-unopened-gifts"
+  | "not-in-turn-order"
+  | "invalid-position"
   | "gift-already-opened"
   | "photo-required"
   | "alt-text-too-long"
-  | "unknown-gift"
   | "not-permitted"
   | "self-oversight"
   | "no-changes"
@@ -244,10 +320,14 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   ConfirmPick: { roles: { host: true, helper: true, player: false }, oversight: true },
   // Anyone can hold a turn, a helper or the host included, so every role may pick; whose turn it is gets checked in decide.
   PickGift: { roles: { host: true, helper: true, player: true }, oversight: false },
+  StealGift: { roles: { host: true, helper: true, player: true }, oversight: false },
   // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
   RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
   SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
   RunDraw: { roles: { host: true, helper: false, player: false }, oversight: false },
+  // Neither confirms a turn, and a host who plays must still be able to move their own.
+  PickForPlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
+  MoveTurn: { roles: { host: true, helper: false, player: false }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -409,6 +489,30 @@ export function shuffleWithSeed<T>(items: readonly T[], seed: string): T[] {
 
 // --- Board ------------------------------------------------------------------
 
+/** What changes whenever the action passes to someone: their clock starts under the rules now in force. */
+function newTurn(board: Board, memberId: string, at: string) {
+  return { turnHolder: memberId, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
+}
+
+/**
+ * A regular turn: the player leaves the turn order's waiting list. A new chain begins, unless a push or a move handed
+ * on a turn before anyone opened a gift: then the chain's steals still count.
+ */
+function regularTurn(board: Board, memberId: string, at: string) {
+  return { ...newTurn(board, memberId, at), waiting: board.waiting.filter((id) => id !== memberId), chain: { startedBy: memberId, steals: board.chain?.steals ?? [] } };
+}
+
+function without(record: Record<string, number>, key: string): Record<string, number> {
+  const { [key]: _, ...rest } = record;
+  return rest;
+}
+
+/** The event that gives `next` a regular turn, where `waiting` is everyone still to play, `next` included. */
+function turnStart(waiting: readonly string[], next: string, at: string): GameEvent {
+  const last = waiting.every((id) => id === next);
+  return { type: last ? "LastRegularTurnStarted" : "TurnStarted", memberId: next, at };
+}
+
 export function deriveBoard(history: readonly GameEvent[]): Board {
   let board: Board = {
     created: false,
@@ -418,7 +522,14 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     gifts: [],
     draw: null,
     turnHolder: null,
+    waiting: [],
+    turnRules: null,
+    reminded: false,
+    doubleMissed: false,
+    misses: {},
     pendingPick: null,
+    chain: null,
+    lastStolenFrom: {},
     turnStartedAt: null,
     turnClockRunning: false,
     rules: DEFAULT_RULES,
@@ -458,7 +569,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           ...board,
           gifts: [
             ...board.gifts,
-            { number: event.number, label: event.label, altText: event.altText, opened: false, holder: null, photoToFollow: false },
+            { number: event.number, label: event.label, altText: event.altText, opened: false, holder: null, stealCount: 0, locked: false, photoToFollow: false },
           ],
         };
         break;
@@ -469,26 +580,63 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         };
         break;
       case "DrawRun":
-        board = { ...board, draw: { seed: event.seed, order: event.order, overridden: event.overridden } };
+        board = { ...board, draw: { seed: event.seed, order: event.order, overridden: event.overridden }, waiting: event.order };
         break;
       case "GiftPicked":
-        board = { ...board, pendingPick: { memberId: event.memberId, giftNumber: event.giftNumber } };
+        board = {
+          ...board,
+          pendingPick: { memberId: event.memberId, giftNumber: event.giftNumber },
+          doubleMissed: false,
+          misses: without(board.misses, event.memberId),
+        };
         break;
       case "PickConfirmed":
         board = {
           ...board,
           pendingPick: null,
+          // Opening a gift ends the chain.
+          chain: null,
           gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, holder: event.memberId, photoToFollow: event.photoKey === null } : g)),
         };
         break;
+      case "GiftStolen": {
+        const steal: Steal = { memberId: event.memberId, fromMemberId: event.fromMemberId, giftNumber: event.giftNumber };
+        board = {
+          ...board,
+          gifts: board.gifts.map((g) =>
+            g.number === event.giftNumber ? { ...g, holder: event.memberId, stealCount: g.stealCount + 1, locked: event.locked } : g,
+          ),
+          chain: { startedBy: board.chain?.startedBy ?? event.memberId, steals: [...(board.chain?.steals ?? []), steal] },
+          lastStolenFrom: { ...board.lastStolenFrom, [event.memberId]: event.fromMemberId },
+          misses: without(board.misses, event.memberId),
+          ...newTurn(board, event.fromMemberId, event.at),
+        };
+        break;
+      }
+      case "ReminderDue":
+        board = { ...board, reminded: true };
+        break;
+      case "TurnPushed":
+        board = {
+          ...board,
+          waiting: [...board.waiting, event.memberId],
+          misses: { ...board.misses, [event.memberId]: (board.misses[event.memberId] ?? 0) + 1 },
+        };
+        break;
+      case "TurnDoubleMissed":
+        board = { ...board, doubleMissed: true };
+        break;
+      case "TurnMoved":
+        board = { ...board, waiting: event.waiting };
+        break;
       case "TurnStarted":
-        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at };
+        board = { ...board, ...regularTurn(board, event.memberId, event.at) };
         break;
       case "RegularTurnsEnded":
-        board = { ...board, turnHolder: null, turnStartedAt: null };
+        board = { ...board, turnHolder: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false, chain: null };
         break;
       case "LastRegularTurnStarted":
-        board = { ...board, turnHolder: event.memberId, turnStartedAt: event.at, finalSwapFrozen: true };
+        board = { ...board, ...regularTurn(board, event.memberId, event.at), finalSwapFrozen: true };
         break;
     }
     board = { ...board, version, turnClockRunning: board.turnHolder !== null && board.pendingPick === null };
@@ -529,6 +677,22 @@ export function openedGiftPhotos(history: readonly GameEvent[]): Map<number, str
     if (event.type === "PickConfirmed" && event.photoKey !== null) photos.set(event.giftNumber, event.photoKey);
   }
   return photos;
+}
+
+/**
+ * Why the turn holder may not steal this opened gift, which someone else holds, under the rules in force now; null when
+ * they may. Earlier steals are facts these rules are checked against; a lock is only ever what a steal recorded.
+ */
+export function stealBlock(board: Board, gift: BoardGift): StealBlock | null {
+  const thief = board.turnHolder;
+  if (gift.locked) return "gift-locked";
+  const steals = board.chain?.steals ?? [];
+  const last = steals.at(-1);
+  const takingBack = last?.fromMemberId === thief && last?.giftNumber === gift.number;
+  if (takingBack && !board.rules.immediateStealBack) return "steal-back-not-allowed";
+  if (thief && gift.holder === board.lastStolenFrom[thief] && !board.rules.repeatStealFromSamePerson) return "repeat-steal-not-allowed";
+  if (board.rules.maxStealsPerChain !== null && steals.length >= board.rules.maxStealsPerChain) return "chain-limit-reached";
+  return null;
 }
 
 /** Whether the actor may issue this kind of command against this board. */
@@ -631,20 +795,155 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (gift.opened) return { ok: false, reason: "gift-already-opened" };
       return { ok: true, events: [{ type: "GiftPicked", memberId: actor.memberId, giftNumber: command.giftNumber, at }] };
     }
+    case "StealGift": {
+      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (!gift.opened || gift.holder === null) return { ok: false, reason: "gift-not-opened" };
+      if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
+      const blocked = stealBlock(board, gift);
+      if (blocked) return { ok: false, reason: blocked };
+      const locked = gift.stealCount + 1 >= board.rules.stealLimit;
+      return {
+        ok: true,
+        events: [{ type: "GiftStolen", memberId: actor.memberId, fromMemberId: gift.holder, giftNumber: gift.number, locked, at }],
+      };
+    }
+    case "PickForPlayer": {
+      const memberId = board.turnHolder;
+      if (!memberId || !board.doubleMissed) return { ok: false, reason: "not-double-missed" };
+      const unopened = board.gifts.filter((g) => !g.opened);
+      let gift: BoardGift | undefined;
+      let seed: string | null = null;
+      if ("seed" in command.choice) {
+        seed = command.choice.seed.trim();
+        if (seed === "") return { ok: false, reason: "seed-required" };
+        gift = shuffleWithSeed(unopened, seed)[0];
+        if (!gift) return { ok: false, reason: "no-unopened-gifts" };
+      } else {
+        const { giftNumber } = command.choice;
+        gift = board.gifts.find((g) => g.number === giftNumber);
+        if (!gift) return { ok: false, reason: "unknown-gift" };
+        if (gift.opened) return { ok: false, reason: "gift-already-opened" };
+      }
+      return { ok: true, events: [{ type: "GiftPicked", memberId, giftNumber: gift.number, byHost: { seed }, at }] };
+    }
+    case "MoveTurn": {
+      const holder = board.turnHolder;
+      if (!holder) return { ok: false, reason: "not-in-turn-order" };
+      const line = [holder, ...board.waiting.filter((id) => id !== holder)];
+      const from = line.indexOf(command.memberId);
+      if (from === -1) return { ok: false, reason: "not-in-turn-order" };
+      if (!isInteger(command.position, 0, line.length - 1)) return { ok: false, reason: "invalid-position" };
+      if (command.position === from) return { ok: false, reason: "no-changes" };
+      // A pending pick belongs to whoever is up, so the front of the line cannot change until it is confirmed.
+      if (board.pendingPick && (from === 0 || command.position === 0)) return { ok: false, reason: "pick-already-pending" };
+      line.splice(from, 1);
+      line.splice(command.position, 0, command.memberId);
+      const [next, ...waiting] = line as [string, ...string[]];
+      if (next === holder) return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting, at }] };
+      // The new holder stays in the waiting list until their turn-start event takes them out of it.
+      return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting: line, at }, turnStart(line, next, at)] };
+    }
     case "ConfirmPick": {
       const pick = board.pendingPick;
       if (!pick) return { ok: false, reason: "no-pending-pick" };
       const events: GameEvent[] = [
         { type: "PickConfirmed", memberId: pick.memberId, giftNumber: pick.giftNumber, confirmedBy: actor.memberId, photoKey: command.photoKey, at },
       ];
-      // The next turn starts here, at confirmation, and not when the pick was made.
-      const order = board.draw?.order ?? [];
-      const nextIndex = order.indexOf(pick.memberId) + 1;
-      const next = order[nextIndex];
-      if (next === undefined) events.push({ type: "RegularTurnsEnded", at });
-      else if (nextIndex === order.length - 1) events.push({ type: "LastRegularTurnStarted", memberId: next, at });
-      else events.push({ type: "TurnStarted", memberId: next, at });
+      // The next turn starts here, at confirmation, and not when the pick was made. After a chain of steals the line is
+      // untouched, so the order resumes after the player whose regular turn began it.
+      const next = board.waiting[0];
+      events.push(next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at));
       return { ok: true, events };
     }
   }
+}
+
+// --- The working-day clock --------------------------------------------------
+
+/** The wall-clock reading of an instant in a timezone, held in the UTC fields of a Date. */
+function toWallTime(instant: Date, timezone: string): Date {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timezone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(instant);
+  const read = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)!.value);
+  return new Date(Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second")));
+}
+
+/** The instant at which a timezone's clocks show this wall time. */
+function fromWallTime(wall: Date, timezone: string): Date {
+  const offset = (instant: number) => toWallTime(new Date(instant), timezone).getTime() - instant;
+  const first = wall.getTime() - offset(wall.getTime());
+  return new Date(wall.getTime() - offset(first));
+}
+
+function atTimeOfDay(day: Date, time: TimeOfDay): Date {
+  const [hours, minutes] = time.split(":").map(Number) as [number, number];
+  return new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hours, minutes));
+}
+
+function nextWorkingDay(day: Date, rules: Rules): Date {
+  const next = new Date(day);
+  do next.setUTCDate(next.getUTCDate() + 1);
+  while (!rules.workingDays.includes(next.getUTCDay() as Weekday));
+  return next;
+}
+
+/** The first working time at or after this wall time: itself when it falls within working hours. */
+function workingTimeFrom(wall: Date, rules: Rules): Date {
+  if (rules.workingDays.includes(wall.getUTCDay() as Weekday)) {
+    if (wall < atTimeOfDay(wall, rules.workingHours.start)) return atTimeOfDay(wall, rules.workingHours.start);
+    if (wall < atTimeOfDay(wall, rules.workingHours.end)) return wall;
+  }
+  return atTimeOfDay(nextWorkingDay(wall, rules), rules.workingHours.start);
+}
+
+export type TurnClock = { reminderAt: Date; deadline: Date };
+
+/**
+ * When the current turn's reminder and deadline fall, or null when no clock is running. The turn counts from the first
+ * working time at or after it began. The deadline is the end of the work day the set number of working days after that
+ * one, so it depends only on dates and never drifts with the minute a check happened to run; the reminder is on the first
+ * working morning after the day it began counting.
+ */
+export function turnClock(board: Board): TurnClock | null {
+  const rules = board.turnRules;
+  if (!rules || !board.turnStartedAt || !board.turnClockRunning) return null;
+  const start = workingTimeFrom(toWallTime(new Date(board.turnStartedAt), rules.timezone), rules);
+  const reminderDay = nextWorkingDay(start, rules);
+  let day = reminderDay;
+  for (let i = 1; i < rules.deadlineWorkingDays; i++) day = nextWorkingDay(day, rules);
+  return {
+    reminderAt: fromWallTime(atTimeOfDay(reminderDay, rules.reminderTime), rules.timezone),
+    deadline: fromWallTime(atTimeOfDay(day, rules.workingHours.end), rules.timezone),
+  };
+}
+
+/**
+ * What the clock has made due by `now`: a reminder, a push to the end of the order, or a second-miss flag. It needs no
+ * actor or version, and is safe to run at any time and any number of times: once its events are in the history it
+ * returns nothing for them again. However late it runs, it pushes at most one player, whose successor starts afresh.
+ */
+export function clockEvents(history: readonly GameEvent[], now: Date): GameEvent[] {
+  const board = deriveBoard(history);
+  const clock = turnClock(board);
+  const memberId = board.turnHolder;
+  if (!clock || !memberId || board.doubleMissed) return [];
+  const at = now.toISOString();
+  if (now >= clock.deadline) {
+    if (board.misses[memberId]) return [{ type: "TurnDoubleMissed", memberId, at }];
+    const line = [...board.waiting, memberId];
+    return [{ type: "TurnPushed", memberId, at }, turnStart(line, line[0]!, at)];
+  }
+  if (now >= clock.reminderAt && !board.reminded) return [{ type: "ReminderDue", memberId, at }];
+  return [];
 }

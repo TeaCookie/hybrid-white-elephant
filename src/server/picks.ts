@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, type Actor } from "@/engine";
-import { gameEvents, games } from "@/db/schema";
+import { decide, deriveBoard, isStealRejection, STEAL_REJECTION_MESSAGES, type Actor, type Command } from "@/engine";
+import { games } from "@/db/schema";
+import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { MAX_PHOTO_BYTES, photoExtension, sniffPhotoType } from "./gift-photos";
 import { staffAccess } from "./gifts";
-import { loadHistory } from "./handlers";
+import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
 
@@ -19,7 +20,25 @@ const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
  * confirms it. The player sends the game version they were looking at; if the game has moved on, nothing happens and
  * the latest dashboard comes back instead.
  */
-export async function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+export function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, "PickGift");
+}
+
+/**
+ * A player steals an opened, unlocked gift on their turn. It passes to them at once and the player it was taken from is
+ * up. A refusal comes with a plain-language message saying why. Stale versions are handled as for a pick.
+ */
+export function stealGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, "StealGift");
+}
+
+/** One thing a member does to a gift on their own turn: checks who is asking, decides, and saves the events. */
+async function turnAction(
+  deps: Deps,
+  request: Request,
+  gameId: string,
+  type: Extract<Command["type"], "PickGift" | "StealGift">,
+): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
@@ -32,7 +51,10 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
     return json({ error: "invalid-version" }, 400);
   }
   const giftNumber = body.giftNumber;
-  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return json({ error: "unknown-gift" }, 422);
+  // A refused steal says why in plain language; a refused pick carries only its code.
+  const refusal = (reason: string) =>
+    json({ error: reason, ...(type === "StealGift" && isStealRejection(reason) ? { message: STEAL_REJECTION_MESSAGES[reason] } : {}) }, 422);
+  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return refusal("unknown-gift");
 
   const outcome = await deps.db.transaction(async (tx) => {
     // Locking the game's row makes everything that changes this game take turns, so each action sees the last one's events.
@@ -43,16 +65,14 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
       .for("update");
     if (!game) return { kind: "not-found" } as const;
 
-    const history = await loadHistory(tx, gameId);
+    const history = await runClock(tx, gameId, deps.now());
     const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
-    const decision = decide({ history, command: { type: "PickGift", giftNumber }, version, actor, now: deps.now() });
+    const decision = decide({ history, command: { type, giftNumber }, version, actor, now: deps.now() });
     const names = await displayNames(tx, gameId);
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
-    await tx.insert(gameEvents).values(
-      decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
-    );
-    return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+    const saved = await appendEvents(tx, gameId, history, decision.events);
+    return { kind: "saved", board: deriveBoard(saved), names } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
@@ -61,7 +81,7 @@ export async function pickGift(deps: Deps, request: Request, gameId: string): Pr
     if (decision.reason === "stale-version") {
       return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
     }
-    return json({ error: decision.reason }, 422);
+    return refusal(decision.reason);
   }
   return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
 }
@@ -121,15 +141,13 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
         .for("update");
       if (!game) return { kind: "not-found" } as const;
 
-      const history = await loadHistory(tx, gameId);
+      const history = await runClock(tx, gameId, deps.now());
       const decision = decide({ history, command: { type: "ConfirmPick", photoKey }, version, actor: access, now: deps.now() });
       const names = await displayNames(tx, gameId);
       if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
-      await tx.insert(gameEvents).values(
-        decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
-      );
-      return { kind: "saved", board: deriveBoard([...history, ...decision.events]), names } as const;
+      const saved = await appendEvents(tx, gameId, history, decision.events);
+      return { kind: "saved", board: deriveBoard(saved), names } as const;
     });
   } catch (error) {
     await discardPhoto();
@@ -142,9 +160,9 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
     if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
     const { decision, names } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
+      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, staff.role === "host") }, 409);
     }
     return json({ error: decision.reason }, 422);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
+  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, staff.role === "host") });
 }
