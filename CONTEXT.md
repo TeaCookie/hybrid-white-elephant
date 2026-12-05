@@ -28,6 +28,25 @@ _Avoid_: Reservation, claim
 Taking an opened, unlocked gift from the player who holds it. It completes immediately, and the player stolen from acts next, after which the order resumes.
 _Avoid_: Swap, trade, take
 
+**Chain**:
+One regular turn and the **Steals** that follow from it, ending when someone opens a gift. The draw order then resumes after the player whose regular turn began it.
+
+**Turn order**:
+Who is up now and who is still to take a regular turn, next first. It starts as the draw order; a **Push** or the **Host** moving a turn changes it, and **Draw positions** stay as they were.
+_Avoid_: Queue, line
+
+**Deadline**:
+The end of the work day, in the game's timezone, by which the player who is up must pick or steal: one working day after their turn starts counting, unless the **Rules** say otherwise. A turn begun outside working hours starts counting at the next working time.
+_Avoid_: Timeout, expiry
+
+**Push**:
+Moving a player who missed their **Deadline** to the end of the **Turn order**.
+_Avoid_: Skip
+
+**Double miss**:
+A missed **Deadline** by a player already pushed and still not having acted. The turn stays theirs and the **Host** is told, and may pick an unopened gift for them.
+_Avoid_: Forfeit, strike
+
 **Lock**:
 The state a gift reaches when it has been stolen as many times as the steal limit allows; a locked gift can no longer be stolen or swapped.
 _Avoid_: Freeze, protect
@@ -41,7 +60,7 @@ A player's place in the original seeded random shuffle that sets the turn order.
 _Avoid_: Turn number, rank, seed (the seed is the shuffle's input, not a position)
 
 **Rules**:
-The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person, maximum steals per chain, early locking, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start.
+The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person (twice in a row), maximum steals per chain, early locking, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start.
 _Avoid_: Settings, config, options
 
 **Rule version**:
