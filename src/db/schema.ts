@@ -45,6 +45,8 @@ export const games = pgTable("games", {
     .references(() => hosts.id, { onDelete: "cascade" }),
   /** Set when the game ends. A game with no end date is active and counts toward the host's limit of three. */
   endedAt: timestamp("ended_at", { withTimezone: true }),
+  /** The email types the host has switched on or off, by kind. A kind not named here follows its default. */
+  emailFlags: jsonb("email_flags").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -137,7 +139,8 @@ export const memberLoginCodes = pgTable(
 
 /**
  * One row for every email sent to a member: which game, what kind and when, never to whom. It exists so the host
- * can see how many were sent today. Rows go with the game.
+ * can see how many were sent today, to keep within the daily send budget, and to send a one-off email only once.
+ * Rows go with the game.
  */
 export const emailSends = pgTable(
   "email_sends",
@@ -146,10 +149,16 @@ export const emailSends = pgTable(
     gameId: uuid("game_id")
       .notNull()
       .references(() => games.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["invite", "sign-in-code", "new-link"] }).notNull(),
+    kind: text("kind", { enum: ["invite", "sign-in-code", "new-link", "your-turn", "reminder"] }).notNull(),
+    /** Names the one occasion an email is for, when it must be sent at most once. Null for the rest. */
+    dedupeKey: text("dedupe_key"),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),
   },
-  (t) => [index("email_sends_game_sent").on(t.gameId, t.sentAt)],
+  (t) => [
+    index("email_sends_game_sent").on(t.gameId, t.sentAt),
+    index("email_sends_sent").on(t.sentAt),
+    unique("email_sends_game_dedupe").on(t.gameId, t.dedupeKey),
+  ],
 );
 
 export type EmailKind = (typeof emailSends.$inferInsert)["kind"];

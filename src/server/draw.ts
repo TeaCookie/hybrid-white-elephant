@@ -5,6 +5,7 @@ import { gameEvents, games, members } from "@/db/schema";
 import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
 import { json, readObject, UUID } from "./http";
+import { sendTurnEmails } from "./turn-emails";
 
 type Reader = Parameters<typeof loadHistory>[0];
 
@@ -82,6 +83,7 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
     return rejection(decision);
   }
 
+  await sendTurnEmails(deps, gameId);
   const { board, names } = outcome;
   const draw = board.draw;
   if (!draw) throw new Error("draw missing from its own history");

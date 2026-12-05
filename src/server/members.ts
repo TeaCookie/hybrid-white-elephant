@@ -13,7 +13,8 @@ import {
   verifyOptOutToken,
   type OptOutKind,
 } from "./member-crypto";
-import { sendToMember } from "./member-mail";
+import { utcDay } from "./email-policy";
+import { mayEmail, sendToMember } from "./member-mail";
 import { buildCookie, json, readCookie, readObject, UUID } from "./http";
 import { hashToken, newToken } from "./passwords";
 
@@ -34,7 +35,8 @@ const MAX_DISPLAY_NAME = 40;
 
 export const MEMBER_COOKIE = "hwe_member";
 
-export type InviteStatus = "invited" | "resent" | "already-joined" | "emails-stopped" | "invalid";
+/** "not-sent": the game has invites switched off or today's send budget is used up. Inviting again later sends it. */
+export type InviteStatus = "invited" | "resent" | "already-joined" | "emails-stopped" | "not-sent" | "invalid";
 
 /**
  * The host invites players by email. They must confirm they have permission to invite these people.
@@ -90,6 +92,12 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       continue;
     }
 
+    // Checked before the link is replaced, so an email already known to be unable to go leaves any earlier link working.
+    if (!(await mayEmail(deps, deps.db, gameId, "invite"))) {
+      results.push({ email: address, status: "not-sent" });
+      continue;
+    }
+
     const token = newToken();
     await deps.db.transaction(async (tx) => {
       // Only the newest link works.
@@ -100,14 +108,14 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
         expiresAt: new Date(deps.now().getTime() + INVITE_MS),
       });
     });
-    await sendToMember(
+    const sent = await sendToMember(
       deps,
       member,
       "invite",
       `You are invited to ${gameName}`,
       `You have been invited to take part in a white elephant gift exchange, "${gameName}".\n\nOpen this link and choose Continue to take your seat. You have 14 days to do that:\n\n${deps.baseUrl}/invite?token=${token}\n\n${DO_NOT_FORWARD} To sign in on another device later, open the same link there and we will email you a code.`,
     );
-    results.push({ email: address, status: created ? "invited" : "resent" });
+    results.push({ email: address, status: !sent ? "not-sent" : created ? "invited" : "resent" });
   }
   return json({ results });
 }
@@ -318,7 +326,8 @@ function sameHash(a: string, b: string): boolean {
 /**
  * The host replaces a player's link: the old one stops working, every device signed in with it is signed out, and any
  * code already emailed is void. The player gets a new link by email and takes their seat again from it. The host never
- * sees the link. If the player has stopped emails nothing can be sent, which the answer says.
+ * sees the link. The old link dies even when no email can go (the player stopped emails, this type is off, or the
+ * budget is used up), which the answer says; inviting the address again sends a link later.
  */
 export async function rotateLink(deps: Deps, hostId: string, gameId: string, memberId: string): Promise<Response> {
   if (!UUID.test(gameId) || !UUID.test(memberId)) return json({ error: "not-found" }, 404);
@@ -466,13 +475,12 @@ export async function emailsSentToday(deps: Deps, hostId: string, gameId: string
     .where(and(eq(games.id, gameId), eq(games.hostId, hostId)));
   if (!game) return json({ error: "not-found" }, 404);
 
-  const date = deps.now().toISOString().slice(0, 10);
-  const start = new Date(`${date}T00:00:00.000Z`);
+  const { date, start, end } = utcDay(deps.now());
   const [row] = await deps.db
     .select({ n: count() })
     .from(emailSends)
     .where(
-      and(eq(emailSends.gameId, gameId), gte(emailSends.sentAt, start), lt(emailSends.sentAt, new Date(start.getTime() + DAY_MS))),
+      and(eq(emailSends.gameId, gameId), gte(emailSends.sentAt, start), lt(emailSends.sentAt, end)),
     );
   return json({ date, sent: row?.n ?? 0 });
 }

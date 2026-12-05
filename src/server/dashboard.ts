@@ -69,7 +69,7 @@ export async function getDashboard(deps: Deps, request: Request, gameId: string)
   const access = await accessTo(deps, request, gameId, false);
   if (access instanceof Response) return access;
 
-  const board = deriveBoard(await checkClock(deps.db, gameId, deps.now()));
+  const board = deriveBoard(await checkClock(deps, gameId));
   const names = await displayNames(deps.db, gameId);
   return json(dashboardView(deps, gameId, board, names, access.role === "host"), 200, { "cache-control": "no-store" });
 }
