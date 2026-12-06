@@ -80,6 +80,11 @@ export type Command =
   | { type: "PickGift"; giftNumber: number }
   /** The turn holder takes an opened, unlocked gift from the player who holds it. It completes at once. */
   | { type: "StealGift"; giftNumber: number }
+  /**
+   * The turn holder takes a gift that has been opened but nobody holds (an open that was undone). It is not a steal: it
+   * counts nothing, can never be refused by a lock or a steal rule, and completes at once.
+   */
+  | { type: "TakeFreeGift"; giftNumber: number }
   /** Registers one wrapped gift: who brought it and where its photo is stored. The label is assigned here. */
   | { type: "RegisterGift"; broughtBy: string; photoKey: string; altText?: string }
   | { type: "SetGiftAltText"; giftNumber: number; altText: string }
@@ -95,7 +100,22 @@ export type Command =
    */
   | { type: "PickForPlayer"; choice: { giftNumber: number } | { seed: string } }
   /** The host moves a player within what is left of the turn order. Position 0 is up now; 1 is next. */
-  | { type: "MoveTurn"; memberId: string; position: number };
+  | { type: "MoveTurn"; memberId: string; position: number }
+  /**
+   * Takes back the most recent step: one step at a time, last first. A helper may go back only as far as the start of
+   * today's working hours, and may not undo the host's own edits; the host has no limit.
+   */
+  | { type: "Undo" }
+  /** The host says who holds a gift, or that nobody does. A gift still wrapped counts as opened by this. */
+  | { type: "SetGiftHolder"; giftNumber: number; memberId: string | null }
+  /** The host locks or unlocks an opened gift, whatever its steal count. */
+  | { type: "SetGiftLock"; giftNumber: number; locked: boolean }
+  /** The host says whose turn it is: any player, including one who has already had a turn. Whoever was up goes next. */
+  | { type: "SetTurn"; memberId: string }
+  /** The host adds a player after the draw. `position` is a place in the line still to play (0 is next); the default is the end. */
+  | { type: "AddPlayer"; memberId: string; position?: number }
+  /** The host removes a player after the draw. Their gift returns to the pool, revealed and held by nobody. */
+  | { type: "RemovePlayer"; memberId: string };
 
 export type CommandType = Command["type"];
 
@@ -133,12 +153,48 @@ export type GameEvent =
    * locked the gift under the rules in force at the time, so a later rule change never re-reads it.
    */
   | { type: "GiftStolen"; memberId: string; fromMemberId: string; giftNumber: number; locked: boolean; at: string }
+  /** The host said who holds a gift (`memberId`, null for nobody), and who held it before. */
+  | { type: "GiftHolderSet"; giftNumber: number; memberId: string | null; fromMemberId: string | null; at: string }
+  | { type: "GiftLockSet"; giftNumber: number; locked: boolean; at: string }
+  /** The host set whose turn it is. `waiting` is the new line, the new holder still in it: the turn-start event that follows takes them out. */
+  | { type: "TurnSet"; memberId: string; waiting: string[]; at: string }
+  /** A player joined the turn order after the draw, or came back after being removed. `waiting` is the new line. */
+  | { type: "PlayerAdded"; memberId: string; waiting: string[]; at: string }
+  /** A player left the turn order. Their draw position stays in the draw, and what they held returns to the pool. */
+  | { type: "PlayerRemoved"; memberId: string; at: string }
+  /** The turn holder took an opened gift nobody held. It now belongs to them; the next turn starts. */
+  | { type: "FreeGiftTaken"; memberId: string; giftNumber: number; at: string }
   /** Emitted by the draw for the first player; later turns come from the turn flow. */
   | { type: "TurnStarted"; memberId: string; at: string }
   /** Emitted by the turn flow for the final regular turn. Freezes the final-swap percentage. */
   | { type: "LastRegularTurnStarted"; memberId: string; at: string }
   /** The last player's pick was confirmed: no regular turn is left, so nobody is up and no clock runs. */
-  | { type: "RegularTurnsEnded"; at: string };
+  | { type: "RegularTurnsEnded"; at: string }
+  /**
+   * The most recent step was taken back. Nothing in the log is ever removed: the board stops counting that step, and
+   * this event records who took it back and what it was.
+   */
+  | { type: "StepUndone"; kind: StepKind; undoneBy: string; role: "host" | "helper"; at: string };
+
+/**
+ * What a step was. A step is one thing a person (or the clock) did that undo can take back, together with the turn
+ * start that followed it. Registering gifts, rule changes and appointing helpers are not steps: undo leaves them alone.
+ */
+export type StepKind =
+  | "pick"
+  | "confirm"
+  | "steal"
+  | "free-pick"
+  | "push"
+  | "move"
+  | "set-holder"
+  | "set-lock"
+  | "set-turn"
+  | "add-player"
+  | "remove-player";
+
+/** The step undo would take back next. `hostOnly` steps are the host's own edits, which a helper may not undo. */
+export type LastStep = { kind: StepKind; at: string; hostOnly: boolean };
 
 /** One numbered version of the rules and the board version from which it applies. */
 export type RuleVersion = {
@@ -234,12 +290,23 @@ export type Board = {
   ruleVersions: RuleVersion[];
   /** True once the last regular turn has begun; the final-swap percentage can no longer change. */
   finalSwapFrozen: boolean;
+  /** Players taken out of the turn order after the draw. They keep their draw position, which is what lets one come back. */
+  removedPlayers: string[];
+  /** The step undo would take back next, or null when there is nothing to undo. */
+  lastStep: LastStep | null;
 };
 
 /** Why a steal of an opened gift is against the locks or the rules. */
 export type StealBlock = "gift-locked" | "steal-back-not-allowed" | "repeat-steal-not-allowed" | "chain-limit-reached";
 
-export type StealRejection = StealBlock | "not-your-turn" | "pick-already-pending" | "unknown-gift" | "gift-not-opened" | "own-gift";
+export type StealRejection =
+  | StealBlock
+  | "not-your-turn"
+  | "pick-already-pending"
+  | "unknown-gift"
+  | "gift-not-opened"
+  | "gift-unowned"
+  | "own-gift";
 
 /** What a player is told when a steal is refused. */
 export const STEAL_REJECTION_MESSAGES: Record<StealRejection, string> = {
@@ -247,6 +314,7 @@ export const STEAL_REJECTION_MESSAGES: Record<StealRejection, string> = {
   "pick-already-pending": "Your pick is waiting to be opened, so you can't steal now.",
   "unknown-gift": "That gift isn't in this game.",
   "gift-not-opened": "This gift hasn't been opened yet, so it can't be stolen. You can pick it instead.",
+  "gift-unowned": "Nobody holds this gift right now, so there is nothing to steal. You can take it as a free pick.",
   "own-gift": "You already hold this gift.",
   "gift-locked": "This gift is locked: it reached the steal limit, so it can't be stolen again.",
   "steal-back-not-allowed": "You can't steal this gift straight back from the player who just took it from you.",
@@ -266,6 +334,15 @@ export type Rejection =
   | "member-required"
   | "already-helper"
   | "no-pending-pick"
+  | "gift-not-free"
+  | "not-drawn"
+  | "not-a-player"
+  | "already-a-player"
+  | "member-already-holds-gift"
+  | "no-turn-under-way"
+  | "nothing-to-undo"
+  | "host-only-step"
+  | "undo-limit-reached"
   | "not-double-missed"
   | "no-unopened-gifts"
   | "not-in-turn-order"
@@ -323,6 +400,7 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   // Anyone can hold a turn, a helper or the host included, so every role may pick; whose turn it is gets checked in decide.
   PickGift: { roles: { host: true, helper: true, player: true }, oversight: false },
   StealGift: { roles: { host: true, helper: true, player: true }, oversight: false },
+  TakeFreeGift: { roles: { host: true, helper: true, player: true }, oversight: false },
   // Registering and describing gifts is bookkeeping, not oversight of a turn, so it is allowed at any time.
   RegisterGift: { roles: { host: true, helper: true, player: false }, oversight: false },
   SetGiftAltText: { roles: { host: true, helper: true, player: false }, oversight: false },
@@ -330,6 +408,15 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   // Neither confirms a turn, and a host who plays must still be able to move their own.
   PickForPlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
   MoveTurn: { roles: { host: true, helper: false, player: false }, oversight: false },
+  // Going back over a turn is oversight: a helper cannot undo while it is their own turn (say, to take back a steal
+  // from them). The host acts under their account, not a seat, so a host who plays is never held back by this.
+  Undo: { roles: { host: true, helper: true, player: false }, oversight: true },
+  // The host's own edits. A host who plays must still be able to correct their own turn, so none is oversight.
+  SetGiftHolder: { roles: { host: true, helper: false, player: false }, oversight: false },
+  SetGiftLock: { roles: { host: true, helper: false, player: false }, oversight: false },
+  SetTurn: { roles: { host: true, helper: false, player: false }, oversight: false },
+  AddPlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
+  RemovePlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -539,9 +626,22 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     ruleVersion: 0,
     ruleVersions: [],
     finalSwapFrozen: false,
+    removedPlayers: [],
+    lastStep: null,
   };
+  // Each step keeps the board as it stood just before it, so undo can put the game back exactly.
+  const steps: Step[] = [];
   for (const event of history) {
     const version = board.version + 1;
+    const stepStart = stepOf(event);
+    if (stepStart) {
+      steps.push({
+        ...stepStart,
+        at: event.at,
+        before: board,
+        ...(event.type === "PickConfirmed" ? { giftNumber: event.giftNumber, photoToFollow: event.photoKey === null } : {}),
+      });
+    }
     switch (event.type) {
       case "GameCreated":
         board = {
@@ -616,6 +716,55 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         };
         break;
       }
+      case "GiftHolderSet":
+        board = {
+          ...board,
+          gifts: board.gifts.map((g) =>
+            g.number === event.giftNumber
+              ? { ...g, holder: event.memberId, opened: g.opened || event.memberId !== null, photoToFollow: !g.opened && event.memberId !== null ? true : g.photoToFollow }
+              : g,
+          ),
+        };
+        break;
+      case "GiftLockSet":
+        board = { ...board, gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, locked: event.locked } : g)) };
+        break;
+      case "TurnSet":
+        board = { ...board, waiting: event.waiting };
+        break;
+      case "PlayerAdded":
+        board = {
+          ...board,
+          waiting: event.waiting,
+          removedPlayers: board.removedPlayers.filter((id) => id !== event.memberId),
+          draw: board.draw && !board.draw.order.includes(event.memberId) ? { ...board.draw, order: [...board.draw.order, event.memberId] } : board.draw,
+        };
+        break;
+      case "PlayerRemoved":
+        board = {
+          ...board,
+          waiting: board.waiting.filter((id) => id !== event.memberId),
+          removedPlayers: [...board.removedPlayers, event.memberId],
+          misses: without(board.misses, event.memberId),
+          // Nobody can be "the last person they stole from" once one of the two has left.
+          lastStolenFrom: Object.fromEntries(
+            Object.entries(board.lastStolenFrom).filter(([thief, victim]) => thief !== event.memberId && victim !== event.memberId),
+          ),
+          // Their pending pick goes with them; the gift they picked stays wrapped.
+          pendingPick: board.pendingPick?.memberId === event.memberId ? null : board.pendingPick,
+          gifts: board.gifts.map((g) => (g.holder === event.memberId ? { ...g, holder: null } : g)),
+        };
+        break;
+      case "FreeGiftTaken":
+        board = {
+          ...board,
+          // Taking a gift ends the chain, as opening one does.
+          chain: null,
+          doubleMissed: false,
+          misses: without(board.misses, event.memberId),
+          gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, holder: event.memberId } : g)),
+        };
+        break;
       case "ReminderDue":
         board = { ...board, reminded: true };
         break;
@@ -641,10 +790,119 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
       case "LastRegularTurnStarted":
         board = { ...board, ...regularTurn(board, event.memberId, event.at), finalSwapFrozen: true };
         break;
+      case "StepUndone": {
+        const undone = steps.pop();
+        if (undone) board = restoreStep({ ...board, version }, undone, event.at);
+        break;
+      }
     }
-    board = { ...board, version, turnClockRunning: board.turnHolder !== null && board.pendingPick === null };
+    const last = steps.at(-1);
+    board = {
+      ...board,
+      version,
+      turnClockRunning: board.turnHolder !== null && board.pendingPick === null,
+      lastStep: last ? { kind: last.kind, at: last.at, hostOnly: last.hostOnly } : null,
+    };
   }
   return board;
+}
+
+type Step = LastStep & { before: Board; giftNumber?: number; photoToFollow?: boolean };
+
+/** Whether an event begins a step, and of what kind. The turn start that follows belongs to the same step. */
+function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null {
+  switch (event.type) {
+    case "GiftPicked":
+      return { kind: "pick", hostOnly: false };
+    case "PickConfirmed":
+      return { kind: "confirm", hostOnly: false };
+    case "GiftStolen":
+      return { kind: "steal", hostOnly: false };
+    case "FreeGiftTaken":
+      return { kind: "free-pick", hostOnly: false };
+    case "TurnPushed":
+      return { kind: "push", hostOnly: false };
+    case "TurnMoved":
+      return { kind: "move", hostOnly: true };
+    case "GiftHolderSet":
+      return { kind: "set-holder", hostOnly: true };
+    case "GiftLockSet":
+      return { kind: "set-lock", hostOnly: true };
+    case "TurnSet":
+      return { kind: "set-turn", hostOnly: true };
+    case "PlayerAdded":
+      return { kind: "add-player", hostOnly: true };
+    case "PlayerRemoved":
+      return { kind: "remove-player", hostOnly: true };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Puts the game back as it stood before a step. Only what the steps change is restored (who holds and has opened each
+ * gift, the turn and its order); the rules, the helpers and every gift registered or described since stay as they are.
+ *
+ * An undone open is not a plain restore: the gift has been unwrapped and cannot be wrapped again, so it stays opened
+ * but belongs to nobody, and its picker is up again to choose afresh. Whoever's turn comes back to them gets a full,
+ * fresh deadline from now, since the time the undone step took was not theirs to lose.
+ */
+function restoreStep(board: Board, step: Step, at: string): Board {
+  const { before } = step;
+  // A gift that has been unwrapped stays revealed whatever step is taken back, and a photo that arrived since stays.
+  // The one exception is the host saying who holds a wrapped gift: that edit is what revealed it, so undoing it wraps it.
+  const unwraps = step.kind === "set-holder";
+  let restored: Board = {
+    ...board,
+    gifts: board.gifts.map((gift) => {
+      const was = before.gifts.find((g) => g.number === gift.number);
+      if (!was) return gift;
+      return {
+        ...gift,
+        opened: unwraps ? was.opened : gift.opened || was.opened,
+        photoToFollow: unwraps ? was.photoToFollow : gift.photoToFollow,
+        holder: was.holder,
+        stealCount: was.stealCount,
+        locked: was.locked,
+      };
+    }),
+  };
+  // Editing a gift's holder or lock leaves the turn alone, so nothing about the turn is put back: a reminder sent or a
+  // deadline missed since then stands.
+  if (step.kind === "set-holder" || step.kind === "set-lock") return restored;
+  restored = {
+    ...restored,
+    draw: before.draw,
+    waiting: before.waiting,
+    removedPlayers: before.removedPlayers,
+    turnHolder: before.turnHolder,
+    turnRules: before.turnRules,
+    turnVersion: before.turnVersion,
+    turnStartedAt: before.turnStartedAt,
+    reminded: before.reminded,
+    doubleMissed: before.doubleMissed,
+    misses: before.misses,
+    pendingPick: before.pendingPick,
+    chain: before.chain,
+    lastStolenFrom: before.lastStolenFrom,
+    finalSwapFrozen: before.finalSwapFrozen,
+  };
+  if (step.kind === "confirm") {
+    restored = {
+      ...restored,
+      pendingPick: null,
+      gifts: restored.gifts.map((g) => (g.number === step.giftNumber ? { ...g, opened: true, holder: null, photoToFollow: step.photoToFollow ?? false } : g)),
+    };
+  }
+  const turnChanged =
+    restored.turnHolder !== board.turnHolder ||
+    restored.turnVersion !== board.turnVersion ||
+    (restored.pendingPick === null) !== (board.pendingPick === null);
+  // A double-missed turn waits on the host and has no clock to restart.
+  if (turnChanged && restored.turnHolder !== null && !restored.doubleMissed) {
+    restored = { ...restored, ...newTurn(restored, restored.turnHolder, at) };
+  }
+  return restored;
 }
 
 /**
@@ -696,6 +954,11 @@ export function stealBlock(board: Board, gift: BoardGift): StealBlock | null {
   if (thief && gift.holder === board.lastStolenFrom[thief] && !board.rules.repeatStealFromSamePerson) return "repeat-steal-not-allowed";
   if (board.rules.maxStealsPerChain !== null && steals.length >= board.rules.maxStealsPerChain) return "chain-limit-reached";
   return null;
+}
+
+/** Whether this member takes turns in the game now: drawn in, and not since removed. */
+function isPlayer(board: Board, memberId: string): boolean {
+  return (board.draw?.order.includes(memberId) ?? false) && !board.removedPlayers.includes(memberId);
 }
 
 /** Whether the actor may issue this kind of command against this board. */
@@ -803,7 +1066,8 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
       const gift = board.gifts.find((g) => g.number === command.giftNumber);
       if (!gift) return { ok: false, reason: "unknown-gift" };
-      if (!gift.opened || gift.holder === null) return { ok: false, reason: "gift-not-opened" };
+      if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
+      if (gift.holder === null) return { ok: false, reason: "gift-unowned" };
       if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
       const blocked = stealBlock(board, gift);
       if (blocked) return { ok: false, reason: blocked };
@@ -811,6 +1075,20 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       return {
         ok: true,
         events: [{ type: "GiftStolen", memberId: actor.memberId, fromMemberId: gift.holder, giftNumber: gift.number, locked, at }],
+      };
+    }
+    case "TakeFreeGift": {
+      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
+      if (gift.holder !== null) return { ok: false, reason: "gift-not-free" };
+      // The next turn starts here, as at a confirmation: the order resumes after whoever began this turn.
+      const next = board.waiting[0];
+      return {
+        ok: true,
+        events: [{ type: "FreeGiftTaken", memberId: actor.memberId, giftNumber: gift.number, at }, next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at)],
       };
     }
     case "PickForPlayer": {
@@ -848,6 +1126,70 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (next === holder) return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting, at }] };
       // The new holder stays in the waiting list until their turn-start event takes them out of it.
       return { ok: true, events: [{ type: "TurnMoved", memberId: command.memberId, waiting: line, at }, turnStart(line, next, at)] };
+    }
+    case "SetGiftHolder": {
+      if (!board.draw) return { ok: false, reason: "not-drawn" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      const memberId = command.memberId;
+      if (memberId !== null && !isPlayer(board, memberId)) return { ok: false, reason: "not-a-player" };
+      if (board.pendingPick?.giftNumber === gift.number) return { ok: false, reason: "pick-already-pending" };
+      if (memberId === gift.holder) return { ok: false, reason: "no-changes" };
+      if (memberId !== null && board.gifts.some((g) => g.holder === memberId && g.number !== gift.number)) {
+        return { ok: false, reason: "member-already-holds-gift" };
+      }
+      return { ok: true, events: [{ type: "GiftHolderSet", giftNumber: gift.number, memberId, fromMemberId: gift.holder, at }] };
+    }
+    case "SetGiftLock": {
+      if (!board.draw) return { ok: false, reason: "not-drawn" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
+      if (gift.locked === command.locked) return { ok: false, reason: "no-changes" };
+      return { ok: true, events: [{ type: "GiftLockSet", giftNumber: gift.number, locked: command.locked, at }] };
+    }
+    case "SetTurn": {
+      if (!board.draw) return { ok: false, reason: "not-drawn" };
+      const holder = board.turnHolder;
+      if (!holder) return { ok: false, reason: "not-in-turn-order" };
+      if (!isPlayer(board, command.memberId)) return { ok: false, reason: "not-a-player" };
+      if (command.memberId === holder) return { ok: false, reason: "no-changes" };
+      // A pending pick belongs to whoever is up: take it back first (undo) before handing the turn elsewhere.
+      if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
+      // Whoever was up has not lost their turn: they go next.
+      const line = [command.memberId, holder, ...board.waiting.filter((id) => id !== command.memberId)];
+      return { ok: true, events: [{ type: "TurnSet", memberId: command.memberId, waiting: line, at }, turnStart(line, command.memberId, at)] };
+    }
+    case "AddPlayer": {
+      const memberId = command.memberId.trim();
+      if (memberId === "") return { ok: false, reason: "member-required" };
+      if (!board.draw) return { ok: false, reason: "not-drawn" };
+      if (isPlayer(board, memberId)) return { ok: false, reason: "already-a-player" };
+      if (!board.turnHolder) return { ok: false, reason: "no-turn-under-way" };
+      const position = command.position ?? board.waiting.length;
+      if (!isInteger(position, 0, board.waiting.length)) return { ok: false, reason: "invalid-position" };
+      const waiting = [...board.waiting];
+      waiting.splice(position, 0, memberId);
+      return { ok: true, events: [{ type: "PlayerAdded", memberId, waiting, at }] };
+    }
+    case "RemovePlayer": {
+      if (!board.draw) return { ok: false, reason: "not-drawn" };
+      if (!isPlayer(board, command.memberId)) return { ok: false, reason: "not-a-player" };
+      const events: GameEvent[] = [{ type: "PlayerRemoved", memberId: command.memberId, at }];
+      if (board.turnHolder === command.memberId) {
+        const next = board.waiting[0];
+        events.push(next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at));
+      }
+      return { ok: true, events };
+    }
+    case "Undo": {
+      const step = board.lastStep;
+      if (!step) return { ok: false, reason: "nothing-to-undo" };
+      if (actor.role === "helper") {
+        if (step.hostOnly) return { ok: false, reason: "host-only-step" };
+        if (new Date(step.at) < undoLimit(board.rules, now)) return { ok: false, reason: "undo-limit-reached" };
+      }
+      return { ok: true, events: [{ type: "StepUndone", kind: step.kind, undoneBy: actor.memberId, role: actor.role === "host" ? "host" : "helper", at }] };
     }
     case "ConfirmPick": {
       const pick = board.pendingPick;
@@ -908,6 +1250,14 @@ function workingTimeFrom(wall: Date, rules: Rules): Date {
     if (wall < atTimeOfDay(wall, rules.workingHours.end)) return wall;
   }
   return atTimeOfDay(nextWorkingDay(wall, rules), rules.workingHours.start);
+}
+
+/**
+ * How far back a helper may undo: the start of today's working hours, in the game's timezone. Today is the calendar day
+ * of `now`, working day or not, so before work begins (or on a day off) nothing is within a helper's reach.
+ */
+export function undoLimit(rules: Rules, now: Date): Date {
+  return fromWallTime(atTimeOfDay(toWallTime(now, rules.timezone), rules.workingHours.start), rules.timezone);
 }
 
 export type TurnClock = { reminderAt: Date; deadline: Date };

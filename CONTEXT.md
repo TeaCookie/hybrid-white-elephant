@@ -28,6 +28,18 @@ _Avoid_: Reservation, claim
 Taking an opened, unlocked gift from the player who holds it. It completes immediately, and the player stolen from acts next, after which the order resumes.
 _Avoid_: Swap, trade, take
 
+**Free pick**:
+Taking an opened gift that nobody holds, on your turn. It happens after an undone open, which leaves the gift revealed and unowned. It is not a **Steal**: it counts nothing, no steal rule or **Lock** applies, and the next turn starts at once.
+_Avoid_: Steal (nothing is taken from anyone)
+
+**Undo**:
+Taking back the most recent step, one at a time, last first. A step is a pick, an open, a **Steal**, a **Free pick** or a **Push**, or one of the **Host**'s own changes (a move of the **Turn order** or a **Direct edit**). A **Helper** can go back only as far as the start of today's working hours and cannot undo the host's own changes, so one of those is as far back as a helper can go; the host has no limit. A gift that has been unwrapped stays revealed however far back the host goes. Undoing an open leaves the gift revealed and unowned, and whoever's turn comes back gets a full, fresh **Deadline**. The log is never rewritten: an undo is a new entry.
+_Avoid_: Rollback, revert, delete
+
+**Direct edit**:
+A change the host makes straight to the game without playing it: who holds a gift, a gift's **Lock**, whose turn it is, and adding or removing a player after the draw. Each is a step the host can undo; a helper cannot. A removed player keeps their **Draw position**, and their gift returns to the pool as a **Free pick**.
+_Avoid_: Override, fix
+
 **Chain**:
 One regular turn and the **Steals** that follow from it, ending when someone opens a gift. The draw order then resumes after the player whose regular turn began it.
 
@@ -78,6 +90,7 @@ _Avoid_: Open game, live game
 - A **Gift** is brought by one **Player**, and that tag stays hidden from players until the reveal at the end.
 - A **Pending pick** turns into a held **Gift** when a **Helper** or the **Host** confirms it; the person confirming is never the player whose turn it is.
 - A **Steal** increases a **Gift**'s steal count; reaching the limit applies a **Lock**.
+- An **Undo** never removes anything from the log; it adds an entry, and the board stops counting the step it took back.
 - **Final swap** eligibility is computed from **Draw positions**, not from the current turn order.
 
 ## Flagged ambiguities
