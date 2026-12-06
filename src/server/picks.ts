@@ -33,12 +33,21 @@ export function stealGift(deps: Deps, request: Request, gameId: string): Promise
   return turnAction(deps, request, gameId, "StealGift");
 }
 
+/**
+ * A player takes a gift that has been opened but nobody holds (an open that was undone) on their turn. It is a free pick:
+ * no steal is counted and no steal rule applies. It passes to them at once and the next turn starts. Stale versions are
+ * handled as for a pick.
+ */
+export function takeFreeGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, "TakeFreeGift");
+}
+
 /** One thing a member does to a gift on their own turn: checks who is asking, decides, and saves the events. */
 async function turnAction(
   deps: Deps,
   request: Request,
   gameId: string,
-  type: Extract<Command["type"], "PickGift" | "StealGift">,
+  type: Extract<Command["type"], "PickGift" | "StealGift" | "TakeFreeGift">,
 ): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const me = await currentMember(deps, request);

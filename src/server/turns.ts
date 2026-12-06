@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, type Command } from "@/engine";
+import type { Db } from "@/db/client";
 import { games } from "@/db/schema";
 import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
@@ -34,13 +35,21 @@ export function moveTurn(deps: Deps, hostId: string, gameId: string, request: Re
   });
 }
 
-/** One thing the host does to the current turn: applies anything the clock has made due, decides, and saves. */
-async function hostTurnAction(
+export type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
+
+/**
+ * One thing the host does to a game in progress: applies anything the clock has made due, decides, and saves. The body
+ * carries the game version the host was looking at. `toCommand` turns the rest of the body into a command, or names why
+ * it cannot. `check` looks at the database, with the game locked, for what the log alone cannot say (does this seat
+ * exist?) and returns an error code to refuse with, or null.
+ */
+export async function hostTurnAction(
   deps: Deps,
   hostId: string,
   gameId: string,
   request: Request,
   toCommand: (body: Record<string, unknown>) => Command | string,
+  check?: (tx: Transaction, command: Command) => Promise<string | null>,
 ): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const body = await readObject(request);
@@ -59,6 +68,8 @@ async function hostTurnAction(
       .for("update");
     if (!game) return { kind: "not-found" } as const;
     if (typeof command === "string") return { kind: "invalid", error: command } as const;
+    const problem = await check?.(tx, command);
+    if (problem) return { kind: "invalid", error: problem } as const;
 
     const history = await runClock(tx, gameId, deps.now());
     const decision = decide({ history, command, version, actor: { memberId: hostId, role: "host" }, now: deps.now() });

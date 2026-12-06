@@ -1,0 +1,87 @@
+import { and, eq, isNull, isNotNull } from "drizzle-orm";
+import { members } from "@/db/schema";
+import type { Deps } from "./deps";
+import { UUID } from "./http";
+import { hostTurnAction } from "./turns";
+
+/** A gift number from a path, or null when it is not a whole number. */
+function giftNumber(text: string): number | null {
+  return /^\d{1,9}$/.test(text) ? Number(text) : null;
+}
+
+/**
+ * The host says who holds a gift: `{ version, memberId }`, where a null `memberId` means nobody does. The gift stays
+ * opened. A gift that was still wrapped counts as opened by this, with its photo to follow.
+ */
+export function setGiftHolder(deps: Deps, hostId: string, gameId: string, numberText: string, request: Request): Promise<Response> {
+  const number = giftNumber(numberText);
+  return hostTurnAction(deps, hostId, gameId, request, ({ memberId }) => {
+    if (number === null) return "unknown-gift";
+    if (memberId !== null && typeof memberId !== "string") return "not-a-player";
+    return { type: "SetGiftHolder", giftNumber: number, memberId };
+  });
+}
+
+/** The host locks or unlocks an opened gift directly: `{ version, locked }`. */
+export function setGiftLock(deps: Deps, hostId: string, gameId: string, numberText: string, request: Request): Promise<Response> {
+  const number = giftNumber(numberText);
+  return hostTurnAction(deps, hostId, gameId, request, ({ locked }) => {
+    if (number === null) return "unknown-gift";
+    if (typeof locked !== "boolean") return "invalid-lock";
+    return { type: "SetGiftLock", giftNumber: number, locked };
+  });
+}
+
+/**
+ * The host says whose turn it is: `{ version, memberId }`. It can be any player, including one who has already had their
+ * turn; whoever was up goes next. Refused while a pick waits to be opened: undo it first.
+ */
+export function setTurn(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
+  return hostTurnAction(deps, hostId, gameId, request, ({ memberId }) =>
+    typeof memberId === "string" ? { type: "SetTurn", memberId } : "not-a-player",
+  );
+}
+
+/**
+ * The host adds a player after the draw: `{ version, memberId, position? }`, where `position` is a place in the line still
+ * to play (0 is next) and the default is the end. The seat must belong to this game, play, and have taken its seat and
+ * chosen a name. It gets the next draw position, or its old one if it was removed before.
+ */
+export function addPlayer(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
+  return hostTurnAction(
+    deps,
+    hostId,
+    gameId,
+    request,
+    ({ memberId, position }) => {
+      if (typeof memberId !== "string") return "unknown-member";
+      if (position !== undefined && typeof position !== "number") return "invalid-position";
+      return { type: "AddPlayer", memberId, ...(position === undefined ? {} : { position }) };
+    },
+    async (tx, command) => {
+      if (command.type !== "AddPlayer") return null;
+      if (!UUID.test(command.memberId)) return "unknown-member";
+      const [seat] = await tx
+        .select({ id: members.id })
+        .from(members)
+        .where(
+          and(
+            eq(members.id, command.memberId),
+            eq(members.gameId, gameId),
+            eq(members.plays, true),
+            isNull(members.removedAt),
+            isNotNull(members.displayName),
+          ),
+        );
+      return seat ? null : "unknown-member";
+    },
+  );
+}
+
+/**
+ * The host removes a player after the draw: `{ version }`. Their draw position stays, whatever they held returns to the
+ * pool revealed and held by nobody, and if they were up the turn passes on.
+ */
+export function removePlayer(deps: Deps, hostId: string, gameId: string, memberId: string, request: Request): Promise<Response> {
+  return hostTurnAction(deps, hostId, gameId, request, () => ({ type: "RemovePlayer", memberId }));
+}

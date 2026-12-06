@@ -54,6 +54,8 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
       photoToFollow: gift.photoToFollow,
       // The photo taken when the gift was opened: none until then, and none while it is still to follow.
       openedPhotoUrl: gift.opened && !gift.photoToFollow ? openedPhotoView(deps, gameId, gift.number, expires) : null,
+      // Opened but held by nobody, after an undone open: whoever is up may take it as a free pick, with no steal.
+      freePick: gift.opened && gift.holder === null,
       stealCount: gift.stealCount,
       locked: gift.locked,
       steal: stealView(board, gift),

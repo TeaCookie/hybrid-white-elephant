@@ -210,6 +210,8 @@ describe("engine: board derived from the event log", () => {
       ruleVersion: 0,
       ruleVersions: [],
       finalSwapFrozen: false,
+      removedPlayers: [],
+      lastStep: null,
     });
   });
 
@@ -237,6 +239,8 @@ describe("engine: board derived from the event log", () => {
       ruleVersion: 1,
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
       finalSwapFrozen: false,
+      removedPlayers: [],
+      lastStep: null,
     });
   });
 
@@ -264,6 +268,8 @@ describe("engine: board derived from the event log", () => {
       ruleVersion: 1,
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
       finalSwapFrozen: false,
+      removedPlayers: [],
+      lastStep: null,
     });
   });
 
@@ -502,6 +508,13 @@ describe("engine: permission table", () => {
     RunDraw: { type: "RunDraw", seed: "any-seed", players: ["player-2"] },
     PickForPlayer: { type: "PickForPlayer", choice: { giftNumber: 1 } },
     MoveTurn: { type: "MoveTurn", memberId: "player-2", position: 0 },
+    Undo: { type: "Undo" },
+    TakeFreeGift: { type: "TakeFreeGift", giftNumber: 1 },
+    SetGiftHolder: { type: "SetGiftHolder", giftNumber: 1, memberId: null },
+    SetGiftLock: { type: "SetGiftLock", giftNumber: 1, locked: true },
+    SetTurn: { type: "SetTurn", memberId: "player-2" },
+    AddPlayer: { type: "AddPlayer", memberId: "player-9" },
+    RemovePlayer: { type: "RemovePlayer", memberId: "player-2" },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -517,6 +530,13 @@ describe("engine: permission table", () => {
     RunDraw: { host: true, helper: false, player: false },
     PickForPlayer: { host: true, helper: false, player: false },
     MoveTurn: { host: true, helper: false, player: false },
+    Undo: { host: true, helper: true, player: false },
+    TakeFreeGift: { host: true, helper: true, player: true },
+    SetGiftHolder: { host: true, helper: false, player: false },
+    SetGiftLock: { host: true, helper: false, player: false },
+    SetTurn: { host: true, helper: false, player: false },
+    AddPlayer: { host: true, helper: false, player: false },
+    RemovePlayer: { host: true, helper: false, player: false },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };
