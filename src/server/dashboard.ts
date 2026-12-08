@@ -14,7 +14,7 @@ import { checkClock } from "./clock";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
-import { accessTo, giftView, openedPhotoView } from "./gifts";
+import { accessTo, giftView, openedPhotoUrl, personFrom } from "./gifts";
 import { json } from "./http";
 
 /**
@@ -47,7 +47,7 @@ function swapView(board: Board, gift: BoardGift) {
 export function dashboardView(deps: Deps, gameId: string, board: Board, names: Map<string, string | null>, forHost = false) {
   const turnHolder = board.turnHolder;
   const expires = stablePhotoExpiry(deps.now().getTime());
-  const person = (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
+  const person = personFrom(names);
   const pending = board.pendingPick;
   const swapper = finalSwapTurn(board);
   const swapOrder = board.regularTurnsOver && !board.ended ? finalSwapOrder(board) : [];
@@ -90,7 +90,7 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
       holder: gift.holder ? person(gift.holder) : null,
       photoToFollow: gift.photoToFollow,
       // The photo taken when the gift was opened: none until then, and none while it is still to follow.
-      openedPhotoUrl: gift.opened && !gift.photoToFollow ? openedPhotoView(deps, gameId, gift.number, expires) : null,
+      openedPhotoUrl: openedPhotoUrl(deps, gameId, gift, expires),
       // Opened but held by nobody, after an undone open: whoever is up may take it as a free pick, with no steal.
       freePick: gift.opened && gift.holder === null,
       stealCount: gift.stealCount,

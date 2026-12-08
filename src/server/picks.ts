@@ -53,12 +53,12 @@ export function takeFreeGift(deps: Deps, request: Request, gameId: string): Prom
 
 /**
  * The player whose final swap it is either trades for the gift they name (`{ version, giftNumber }`) or keeps what they
- * have (`{ version, skip: true }`). A refused swap says why in plain language. Stale versions are handled as for a pick.
+ * have (`{ version, pass: true }`). A refused swap says why in plain language. Stale versions are handled as for a pick.
  */
 export function passOrMakeFinalSwap(deps: Deps, request: Request, gameId: string): Promise<Response> {
-  return turnAction(deps, request, gameId, ({ giftNumber, skip }) => {
-    if (skip === true && giftNumber === undefined) return { type: "PassFinalSwap" };
-    if (skip === undefined && typeof giftNumber === "number" && Number.isInteger(giftNumber)) return { type: "FinalSwap", giftNumber };
+  return turnAction(deps, request, gameId, ({ giftNumber, pass }) => {
+    if (pass === true && giftNumber === undefined) return { type: "PassFinalSwap" };
+    if (pass === undefined && typeof giftNumber === "number" && Number.isInteger(giftNumber)) return { type: "FinalSwap", giftNumber };
     return "invalid-choice";
   });
 }
@@ -77,12 +77,12 @@ function giftAction(deps: Deps, request: Request, gameId: string, type: "PickGif
 /** The plain-language reason that goes with a refused steal or final swap. Other refusals carry only their code. */
 function explain(type: Command["type"] | undefined, reason: string): { message?: string } {
   if (type === "StealGift" && isStealRejection(reason)) return { message: STEAL_REJECTION_MESSAGES[reason] };
-  if (type === "FinalSwap" && isFinalSwapRejection(reason)) return { message: FINAL_SWAP_REJECTION_MESSAGES[reason] };
+  if ((type === "FinalSwap" || type === "PassFinalSwap") && isFinalSwapRejection(reason)) return { message: FINAL_SWAP_REJECTION_MESSAGES[reason] };
   return {};
 }
 
 /**
- * One thing a member does on their own turn: checks who is asking, decides, and saves the events. `toCommand` turns the
+ * One thing a member does on their own turn or final swap: checks who is asking, decides, and saves the events. `toCommand` turns the
  * body into a command, or names why it cannot; `attempted` says what was being tried when it cannot, for the message.
  */
 async function turnAction(

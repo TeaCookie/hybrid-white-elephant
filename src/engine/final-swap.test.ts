@@ -6,9 +6,9 @@ const player = (name: string): Actor => ({ memberId: `p-${name}`, role: "player"
 const [ann, bo, cy, di] = ["ann", "bo", "cy", "di"].map(player) as [Actor, Actor, Actor, Actor];
 const everyone = [ann, bo, cy, di];
 
-/** Four players drawn ann, bo, cy, di, with a gift each (brought by the next player along) and `spare` more. */
-function drawn(rules: Partial<Rules> = {}, spare = 0): GameEvent[] {
-  const gifts: GameEvent[] = Array.from({ length: 4 + spare }, (_, i) => ({
+/** Four players drawn ann, bo, cy, di, with a gift each (brought by the next player along) and `extra` more. */
+function drawn(rules: Partial<Rules> = {}, extra = 0): GameEvent[] {
+  const gifts: GameEvent[] = Array.from({ length: 4 + extra }, (_, i) => ({
     type: "GiftRegistered",
     number: i + 1,
     label: `Gift ${i + 1}`,
@@ -30,8 +30,8 @@ const open = (h: GameEvent[], who: Actor, giftNumber: number) =>
   play(play(h, { type: "PickGift", giftNumber }, who), { type: "ConfirmPick", photoKey: `opened-${giftNumber}` }, helper);
 
 /** Every player opens the gift of their own draw position: ann holds 1, bo 2, cy 3, di 4. */
-function finished(rules: Partial<Rules> = {}, spare = 0): GameEvent[] {
-  return everyone.reduce((h, who, i) => open(h, who, i + 1), drawn(rules, spare));
+function finished(rules: Partial<Rules> = {}, extra = 0): GameEvent[] {
+  return everyone.reduce((h, who, i) => open(h, who, i + 1), drawn(rules, extra));
 }
 
 const swap = (giftNumber: number): Command => ({ type: "FinalSwap", giftNumber });
@@ -69,7 +69,7 @@ describe("final swap: who and in what order", () => {
     expect(order(h)).toEqual(["p-ann"]);
   });
 
-  it("passes to the next eligible player after a swap or a skip, then to nobody", () => {
+  it("passes to the next eligible player after a swap or a pass, then to nobody", () => {
     let h = finished();
     expect(turn(h)).toBe("p-bo");
     expect(refusal(h, swap(3), ann)).toBe("not-your-turn");
@@ -187,7 +187,7 @@ describe("undoing a final swap", () => {
     expect(deriveBoard(h).turnHolder).toBeNull();
   });
 
-  it("takes back a skip", () => {
+  it("takes back a pass", () => {
     let h = play(finished(), pass, bo);
     expect(deriveBoard(h).lastStep).toMatchObject({ kind: "swap-pass" });
     h = play(h, { type: "Undo" }, host);
@@ -201,18 +201,18 @@ describe("undoing a final swap", () => {
 });
 
 describe("opening unclaimed gifts", () => {
-  const openSpare: Command = { type: "OpenUnclaimedGift", giftNumber: 5, photoKey: "spare" };
+  const openFifth: Command = { type: "OpenUnclaimedGift", giftNumber: 5, photoKey: "fifth" };
 
   it("lets a helper or the host open and photograph one once the turns are over", () => {
-    const h = play(finished({}, 1), openSpare, helper);
+    const h = play(finished({}, 1), openFifth, helper);
     expect(deriveBoard(h).gifts[4]).toMatchObject({ opened: true, holder: null, photoToFollow: false });
-    expect(openedGiftPhotos(h).get(5)).toBe("spare");
-    expect(refusal(h, openSpare, helper)).toBe("gift-already-opened");
-    expect(refusal(finished({}, 1), openSpare, ann)).toBe("not-permitted");
+    expect(openedGiftPhotos(h).get(5)).toBe("fifth");
+    expect(refusal(h, openFifth, helper)).toBe("gift-already-opened");
+    expect(refusal(finished({}, 1), openFifth, ann)).toBe("not-permitted");
   });
 
   it("is refused while turns are still being taken", () => {
-    expect(refusal(drawn({}, 1), openSpare, host)).toBe("turns-not-over");
+    expect(refusal(drawn({}, 1), openFifth, host)).toBe("turns-not-over");
   });
 
   it("is refused for a gift someone holds, and needs a photo", () => {
@@ -222,19 +222,19 @@ describe("opening unclaimed gifts", () => {
   });
 
   it("can photograph an unclaimed gift that was opened without a photo", () => {
-    // The host hands the wrapped spare to someone and takes it back: it is open, with no photo.
+    // The host hands the wrapped fifth gift to someone and takes it back: it is open, with no photo.
     let h = finished({}, 1);
     h = play(h, { type: "SetGiftHolder", giftNumber: 4, memberId: null }, host);
     h = play(h, { type: "SetGiftHolder", giftNumber: 5, memberId: "p-di" }, host);
     h = play(h, { type: "SetGiftHolder", giftNumber: 5, memberId: null }, host);
-    h = play(h, openSpare, helper);
+    h = play(h, openFifth, helper);
     expect(deriveBoard(h).gifts[4]).toMatchObject({ opened: true, photoToFollow: false });
   });
 
   it("stays open when an earlier change of holder is undone", () => {
     let h = finished({}, 1);
     h = play(h, { type: "SetGiftHolder", giftNumber: 4, memberId: null }, host);
-    h = play(h, openSpare, helper);
+    h = play(h, openFifth, helper);
     h = play(h, { type: "Undo" }, host);
     expect(deriveBoard(h).gifts[4]).toMatchObject({ opened: true, photoToFollow: false });
   });
@@ -262,5 +262,34 @@ describe("ending the game", () => {
     expect(refusal(h, pass, bo)).toBe("game-ended");
     expect(refusal(h, { type: "OpenUnclaimedGift", giftNumber: 5, photoKey: "x" }, host)).toBe("game-ended");
     expect(play(h, { type: "SetGiftAltText", giftNumber: 1, altText: "A mug" }, host)).toHaveLength(h.length + 1);
+  });
+});
+
+describe("ending a game with fewer gifts than players", () => {
+  /** Three gifts for four players: after three opens, di is up with nothing left to open. */
+  const short = () => open(open(open(drawn({}, -1), ann, 1), bo, 2), cy, 3);
+
+  it("lets the host end it once there is nothing left to open or take", () => {
+    expect(deriveBoard(short()).turnHolder).toBe("p-di");
+    const board = deriveBoard(play(short(), { type: "EndGame" }, host));
+    expect(board).toMatchObject({ ended: true, turnHolder: null, turnClockRunning: false, regularTurnsOver: true });
+  });
+
+  it("still waits while a pick is pending or a gift is free to take", () => {
+    const picked = play(open(open(drawn({}, -1), ann, 1), bo, 2), { type: "PickGift", giftNumber: 3 }, cy);
+    expect(refusal(picked, { type: "EndGame" }, host)).toBe("turns-not-over");
+    const freed = play(short(), { type: "SetGiftHolder", giftNumber: 1, memberId: null }, host);
+    expect(refusal(freed, { type: "EndGame" }, host)).toBe("turns-not-over");
+  });
+});
+
+describe("the freeze after an undo", () => {
+  it("holds when the turn would come back to players who have left and nobody is waiting", () => {
+    // Cy confirms while di is still to play; then both leave, and the confirm is undone.
+    let h = open(open(open(drawn(), ann, 1), bo, 2), cy, 3);
+    h = play(h, { type: "LeaveGame", gift: "keep" }, cy);
+    h = play(h, { type: "LeaveGame", gift: "keep" }, di);
+    h = play(h, { type: "Undo" }, host);
+    expect(deriveBoard(h)).toMatchObject({ regularTurnsOver: true, finalSwapFrozen: true });
   });
 });

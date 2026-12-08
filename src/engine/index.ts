@@ -948,16 +948,17 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         };
         break;
       case "GameEnded":
-        board = { ...board, ended: true };
+        // A game ended with a turn still open (nothing left to open) leaves nobody up and no clock running.
+        board = { ...board, ended: true, turnHolder: null, turnVersion: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false, chain: null };
         break;
     }
     // A pick that was holding up a withdrawal may have just gone.
     for (const giftNumber of board.withdrawing) {
       if (board.pendingPick?.giftNumber !== giftNumber) board = withdraw(board, giftNumber);
     }
-    // With nobody left waiting, the turn under way is the last regular one, however it came to be: players leaving can
-    // make it so without a turn-start event saying it.
-    const lastTurnBegun = event.type === "RegularTurnsEnded" || (board.draw !== null && board.turnHolder !== null && board.waiting.length === 0);
+    // With nobody left waiting after the draw, the last regular turn has begun (or all are over), however that came about:
+    // players leaving can make it so without a turn-start event saying it.
+    const lastTurnBegun = board.draw !== null && board.waiting.length === 0;
     const last = steps.at(-1);
     board = {
       ...board,
@@ -1524,8 +1525,10 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       return { ok: true, events: [{ type: "UnclaimedGiftOpened", giftNumber: gift.number, openedBy: actor.memberId, photoKey: command.photoKey, at }] };
     }
     case "EndGame": {
-      // Final swaps are optional, so any still to come do not hold the end back.
-      if (!board.regularTurnsOver) return { ok: false, reason: "turns-not-over" };
+      // Final swaps are optional, so any still to come do not hold the end back. With fewer gifts than players the turns
+      // never run out by themselves, so a game with nothing left to open or take may be ended too.
+      const nothingLeft = board.draw !== null && !board.pendingPick && board.gifts.every((g) => g.holder !== null);
+      if (!board.regularTurnsOver && !nothingLeft) return { ok: false, reason: "turns-not-over" };
       return { ok: true, events: [{ type: "GameEnded", at }] };
     }
   }

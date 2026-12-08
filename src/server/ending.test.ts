@@ -38,7 +38,7 @@ const reveal = (cookie: string) => getReveal(deps, get(cookie), game.gameId);
 
 /**
  * A game with half the players offered the final swap, played to the end of the regular turns: each player in draw
- * order opens the gift numbered by their position. Gift 4 is a spare nobody claims. Of three players, the first two in
+ * order opens the gift numbered by their position. Gift 4 is one nobody claims. Of three players, the first two in
  * draw order are eligible, the second acting first.
  */
 async function playedOut() {
@@ -72,14 +72,14 @@ describe("final swap", () => {
     expect(dashboard.gifts.map((g: { swap: unknown }) => g.swap)).toEqual([{ allowed: true }, null, { allowed: true }, null]);
   });
 
-  it("swaps for the eligible player whose turn it is, then moves on, and lets them skip", async () => {
+  it("swaps for the eligible player whose turn it is, then moves on, and lets them pass", async () => {
     const [first, second, third] = await playedOut();
     expect((await swap(third, { giftNumber: 1 })).status).toBe(422);
     const swapped = await swap(second, { giftNumber: 3 });
     expect(swapped.status).toBe(200);
     expect((await swapped.json()).dashboard.finalSwap.upNow.memberId).toBe(first.id);
     expect(await holderNames()).toEqual([first.name, third.name, second.name, null]);
-    expect((await swap(first, { skip: true })).status).toBe(200);
+    expect((await swap(first, { pass: true })).status).toBe(200);
     expect((await game.dashboard()).finalSwap.upNow).toBeNull();
   });
 
@@ -89,7 +89,7 @@ describe("final swap", () => {
     expect(refused.status).toBe(422);
     expect(await refused.json()).toEqual({ error: "gift-not-opened", message: "This gift hasn't been opened, so it can't be swapped for." });
     expect((await swap(second, {})).status).toBe(422);
-    expect((await swap(second, { giftNumber: 1, skip: true })).status).toBe(422);
+    expect((await swap(second, { giftNumber: 1, pass: true })).status).toBe(422);
     const stale = await swap(second, { giftNumber: 1, version: 1 });
     expect(stale.status).toBe(409);
     expect((await stale.json()).dashboard.finalSwap.upNow.memberId).toBe(second.id);
@@ -159,7 +159,7 @@ describe("ending the game and the reveal", () => {
       expect(response.status).toBe(200);
       const body = await response.json();
       const summary = (g: { number: number; broughtBy: { displayName: string }; holder?: { displayName: string } | null }) => [g.number, g.broughtBy.displayName, g.holder?.displayName];
-      // The fixture's gifts 1 to 3 were brought by Ada, Bob and Hana in that order; Ada brought the spare too.
+      // The fixture's gifts 1 to 3 were brought by Ada, Bob and Hana in that order; Ada brought the fourth too.
       expect(body.gifts.map(summary)).toEqual([
         [1, "Ada", first.name],
         [2, "Bob", second.name],
@@ -177,7 +177,7 @@ describe("ending the game and the reveal", () => {
     const [row] = await deps.db.select({ endedAt: games.endedAt }).from(games).where(eq(games.id, game.gameId));
     expect(row!.endedAt).toEqual(deps.now());
     expect((await (await listGames(deps, game.hostId)).json()).games[0].active).toBe(false);
-    expect((await swap(second, { skip: true })).status).toBe(404);
+    expect((await swap(second, { pass: true })).status).toBe(404);
     expect((await openUnclaimed(game.hostCookie, 4)).status).toBe(404);
     expect((await end()).status).toBe(404);
     const log = await (await getLog(deps, get(game.ada.cookie), game.gameId)).json();

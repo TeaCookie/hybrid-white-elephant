@@ -84,7 +84,7 @@ A gift nobody holds once the regular turns are over. A **Helper** or the **Host*
 _Avoid_: Spare, leftover
 
 **Reveal**:
-What everyone sees once the **Host** has ended the game: who brought each gift, who has it, and the **Unclaimed gifts**. The **Host** can end the game once the regular turns are over, whether or not every **Final swap** has been taken.
+What everyone sees once the **Host** has ended the game: who brought each gift, who has it, and the **Unclaimed gifts**. The **Host** can end the game once the regular turns are over, or when no gift is left to open or take (a draw with fewer gifts than players), whether or not every **Final swap** has been taken.
 _Avoid_: Results, recap
 
 **Draw position**:

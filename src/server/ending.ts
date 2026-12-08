@@ -1,10 +1,10 @@
 import { eq } from "drizzle-orm";
-import { deriveBoard, openedGiftPhotos, registeredGifts } from "@/engine";
+import { deriveBoard, registeredGifts, type BoardGift } from "@/engine";
 import { games } from "@/db/schema";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
-import { accessTo, giftView, openedPhotoView } from "./gifts";
+import { accessTo, giftView, openedPhotoUrl, personFrom } from "./gifts";
 import { loadHistory } from "./handlers";
 import { json } from "./http";
 import { openingAction } from "./picks";
@@ -41,14 +41,13 @@ export async function getReveal(deps: Deps, request: Request, gameId: string): P
   if (!board.ended) return json({ error: "game-not-ended" }, 409);
 
   const names = await displayNames(deps.db, gameId);
-  const person = (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
+  const person = personFrom(names);
   const broughtBy = new Map(registeredGifts(history).map((gift) => [gift.number, gift.broughtBy]));
-  const photographed = openedGiftPhotos(history);
   const expires = stablePhotoExpiry(deps.now().getTime());
-  const view = (gift: (typeof board.gifts)[number]) => ({
+  const view = (gift: BoardGift) => ({
     ...giftView(deps, gameId, gift, expires),
     opened: gift.opened,
-    openedPhotoUrl: gift.opened && !gift.photoToFollow && photographed.has(gift.number) ? openedPhotoView(deps, gameId, gift.number, expires) : null,
+    openedPhotoUrl: openedPhotoUrl(deps, gameId, gift, expires),
     broughtBy: person(broughtBy.get(gift.number)!),
   });
 
