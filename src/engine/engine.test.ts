@@ -217,6 +217,10 @@ describe("engine: board derived from the event log", () => {
       departed: [],
       withdrawnForGood: [],
       lastStep: null,
+      regularTurnsOver: false,
+      finalSwapDone: [],
+      openedUnclaimed: [],
+      ended: false,
     });
   });
 
@@ -251,6 +255,10 @@ describe("engine: board derived from the event log", () => {
       departed: [],
       withdrawnForGood: [],
       lastStep: null,
+      regularTurnsOver: false,
+      finalSwapDone: [],
+      openedUnclaimed: [],
+      ended: false,
     });
   });
 
@@ -285,6 +293,10 @@ describe("engine: board derived from the event log", () => {
       departed: [],
       withdrawnForGood: [],
       lastStep: null,
+      regularTurnsOver: false,
+      finalSwapDone: [],
+      openedUnclaimed: [],
+      ended: false,
     });
   });
 
@@ -531,6 +543,10 @@ describe("engine: permission table", () => {
     AddPlayer: { type: "AddPlayer", memberId: "player-9" },
     RemovePlayer: { type: "RemovePlayer", memberId: "player-2" },
     LeaveGame: { type: "LeaveGame", gift: "keep" },
+    FinalSwap: { type: "FinalSwap", giftNumber: 1 },
+    PassFinalSwap: { type: "PassFinalSwap" },
+    OpenUnclaimedGift: { type: "OpenUnclaimedGift", giftNumber: 1, photoKey: "photo-2" },
+    EndGame: { type: "EndGame" },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -554,6 +570,10 @@ describe("engine: permission table", () => {
     AddPlayer: { host: true, helper: false, player: false },
     RemovePlayer: { host: true, helper: false, player: false },
     LeaveGame: { host: true, helper: true, player: true },
+    FinalSwap: { host: true, helper: true, player: true },
+    PassFinalSwap: { host: true, helper: true, player: true },
+    OpenUnclaimedGift: { host: true, helper: true, player: false },
+    EndGame: { host: true, helper: false, player: false },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };

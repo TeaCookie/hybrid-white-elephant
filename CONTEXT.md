@@ -33,7 +33,7 @@ Taking an opened gift that nobody holds, on your turn. A gift is left that way b
 _Avoid_: Steal (nothing is taken from anyone)
 
 **Undo**:
-Taking back the most recent step, one at a time, last first. A step is a pick, an open, a **Steal**, a **Free pick** or a **Push**, or one of the **Host**'s own changes (a move of the **Turn order** or a **Direct edit**). A **Helper** can go back only as far as the start of today's working hours and cannot undo the host's own changes, so one of those is as far back as a helper can go; the host has no limit. A gift that has been unwrapped stays revealed however far back the host goes. Undoing an open leaves the gift revealed and unowned, and whoever's turn comes back gets a full, fresh **Deadline**. The log is never rewritten: an undo is a new entry.
+Taking back the most recent step, one at a time, last first. A step is a pick, an open, a **Steal**, a **Free pick**, a **Push**, a **Final swap** or passing one up, or one of the **Host**'s own changes (a move of the **Turn order** or a **Direct edit**). A **Helper** can go back only as far as the start of today's working hours and cannot undo the host's own changes, so one of those is as far back as a helper can go; the host has no limit. A gift that has been unwrapped stays revealed however far back the host goes. Undoing an open leaves the gift revealed and unowned, and whoever's turn comes back gets a full, fresh **Deadline**. The log is never rewritten: an undo is a new entry.
 _Avoid_: Rollback, revert, delete
 
 **Direct edit**:
@@ -76,8 +76,16 @@ The state a gift reaches when it has been stolen as many times as the steal limi
 _Avoid_: Freeze, protect
 
 **Final swap**:
-An optional last exchange offered to the first x% of players by original draw position, acting in reverse draw order, trading one-for-one with the holder of an unlocked gift. It does not affect steal counts or locks.
+An optional last exchange offered to the first x% of players by original draw position, acting in reverse draw order, trading one-for-one with the holder of an unlocked gift. Both gifts must be unlocked. It does not affect steal counts or locks. Eligibility is worked out from the players still in the game.
 _Avoid_: Last round, redo
+
+**Unclaimed gift**:
+A gift nobody holds once the regular turns are over. A **Helper** or the **Host** may open and photograph it before the game ends.
+_Avoid_: Spare, leftover
+
+**Reveal**:
+What everyone sees once the **Host** has ended the game: who brought each gift, who has it, and the **Unclaimed gifts**. The **Host** can end the game once the regular turns are over, whether or not every **Final swap** has been taken.
+_Avoid_: Results, recap
 
 **Draw position**:
 A player's place in the original seeded random shuffle that sets the turn order. It is permanent, even if a player is later pushed to the end of the order, and it decides final-swap eligibility.

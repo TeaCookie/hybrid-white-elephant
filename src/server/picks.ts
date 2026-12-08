@@ -1,6 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, isStealRejection, STEAL_REJECTION_MESSAGES, type Actor, type Command } from "@/engine";
+import {
+  decide,
+  deriveBoard,
+  isFinalSwapRejection,
+  isStealRejection,
+  FINAL_SWAP_REJECTION_MESSAGES,
+  STEAL_REJECTION_MESSAGES,
+  type Actor,
+  type Command,
+} from "@/engine";
 import { games } from "@/db/schema";
 import { runClock } from "./clock";
 import { dashboardView } from "./dashboard";
@@ -22,7 +31,7 @@ const MAX_BODY_BYTES = MAX_PHOTO_BYTES + 256 * 1024;
  * the latest dashboard comes back instead.
  */
 export function pickGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
-  return turnAction(deps, request, gameId, "PickGift");
+  return giftAction(deps, request, gameId, "PickGift");
 }
 
 /**
@@ -30,7 +39,7 @@ export function pickGift(deps: Deps, request: Request, gameId: string): Promise<
  * up. A refusal comes with a plain-language message saying why. Stale versions are handled as for a pick.
  */
 export function stealGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
-  return turnAction(deps, request, gameId, "StealGift");
+  return giftAction(deps, request, gameId, "StealGift");
 }
 
 /**
@@ -39,15 +48,49 @@ export function stealGift(deps: Deps, request: Request, gameId: string): Promise
  * handled as for a pick.
  */
 export function takeFreeGift(deps: Deps, request: Request, gameId: string): Promise<Response> {
-  return turnAction(deps, request, gameId, "TakeFreeGift");
+  return giftAction(deps, request, gameId, "TakeFreeGift");
 }
 
-/** One thing a member does to a gift on their own turn: checks who is asking, decides, and saves the events. */
+/**
+ * The player whose final swap it is either trades for the gift they name (`{ version, giftNumber }`) or keeps what they
+ * have (`{ version, skip: true }`). A refused swap says why in plain language. Stale versions are handled as for a pick.
+ */
+export function passOrMakeFinalSwap(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return turnAction(deps, request, gameId, ({ giftNumber, skip }) => {
+    if (skip === true && giftNumber === undefined) return { type: "PassFinalSwap" };
+    if (skip === undefined && typeof giftNumber === "number" && Number.isInteger(giftNumber)) return { type: "FinalSwap", giftNumber };
+    return "invalid-choice";
+  });
+}
+
+/** An action on the one gift the body names in `giftNumber`. */
+function giftAction(deps: Deps, request: Request, gameId: string, type: "PickGift" | "StealGift" | "TakeFreeGift"): Promise<Response> {
+  return turnAction(
+    deps,
+    request,
+    gameId,
+    ({ giftNumber }) => (typeof giftNumber === "number" && Number.isInteger(giftNumber) ? { type, giftNumber } : "unknown-gift"),
+    type,
+  );
+}
+
+/** The plain-language reason that goes with a refused steal or final swap. Other refusals carry only their code. */
+function explain(type: Command["type"] | undefined, reason: string): { message?: string } {
+  if (type === "StealGift" && isStealRejection(reason)) return { message: STEAL_REJECTION_MESSAGES[reason] };
+  if (type === "FinalSwap" && isFinalSwapRejection(reason)) return { message: FINAL_SWAP_REJECTION_MESSAGES[reason] };
+  return {};
+}
+
+/**
+ * One thing a member does on their own turn: checks who is asking, decides, and saves the events. `toCommand` turns the
+ * body into a command, or names why it cannot; `attempted` says what was being tried when it cannot, for the message.
+ */
 async function turnAction(
   deps: Deps,
   request: Request,
   gameId: string,
-  type: Extract<Command["type"], "PickGift" | "StealGift" | "TakeFreeGift">,
+  toCommand: (body: Record<string, unknown>) => Command | string,
+  attempted?: Command["type"],
 ): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const me = await currentMember(deps, request);
@@ -60,11 +103,10 @@ async function turnAction(
   if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
     return json({ error: "invalid-version" }, 400);
   }
-  const giftNumber = body.giftNumber;
-  // A refused steal says why in plain language; a refused pick carries only its code.
+  const command = toCommand(body);
   const refusal = (reason: string) =>
-    json({ error: reason, ...(type === "StealGift" && isStealRejection(reason) ? { message: STEAL_REJECTION_MESSAGES[reason] } : {}) }, 422);
-  if (typeof giftNumber !== "number" || !Number.isInteger(giftNumber)) return refusal("unknown-gift");
+    json({ error: reason, ...explain(typeof command === "string" ? attempted : command.type, reason) }, 422);
+  if (typeof command === "string") return refusal(command);
 
   const outcome = await deps.db.transaction(async (tx) => {
     // Locking the game's row makes everything that changes this game take turns, so each action sees the last one's events.
@@ -77,7 +119,7 @@ async function turnAction(
 
     const history = await runClock(tx, gameId, deps.now());
     const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
-    const decision = decide({ history, command: { type, giftNumber }, version, actor, now: deps.now() });
+    const decision = decide({ history, command, version, actor, now: deps.now() });
     const names = await displayNames(tx, gameId);
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
@@ -101,9 +143,23 @@ async function turnAction(
 /**
  * The host or a helper confirms the pending pick: the gift has been opened and photographed. The next player's turn
  * starts now. The person whose turn it is cannot confirm their own pick. The form carries the game version the
- * confirmer was looking at and the photo of the opened gift.
+ * confirmer was looking at and the photo of the opened gift, or `placeholder=true` for a photo to follow.
  */
-export async function confirmPick(deps: Deps, request: Request, gameId: string): Promise<Response> {
+export function confirmPick(deps: Deps, request: Request, gameId: string): Promise<Response> {
+  return openingAction(deps, request, gameId, (photoKey) => ({ type: "ConfirmPick", photoKey }), { allowPlaceholder: true });
+}
+
+/**
+ * Something staff do on opening a gift: reads the form (`version` and `photo`), stores the photo, decides and saves.
+ * The photo is kept only if the command is accepted. `toCommand` gets the stored photo's key, or null for a placeholder.
+ */
+export async function openingAction(
+  deps: Deps,
+  request: Request,
+  gameId: string,
+  toCommand: (photoKey: string | null) => Command,
+  { allowPlaceholder = false } = {},
+): Promise<Response> {
   const staff = await staffAccess(deps, request, gameId, true);
   if (staff instanceof Response) return staff;
   // A host who is also playing holds a seat in this game too. Their turn belongs to that seat, not to their host
@@ -125,7 +181,7 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
 
   // The confirmer sends either a photo of the opened gift or the placeholder that says the photo will follow.
   const file = form.get("photo");
-  const placeholder = form.get("placeholder") === "true";
+  const placeholder = allowPlaceholder && form.get("placeholder") === "true";
   // An empty file is no photo at all.
   const hasPhoto = file instanceof File && file.size > 0;
   if (hasPhoto && file.size > MAX_PHOTO_BYTES) return json({ error: "photo-too-large" }, 413);
@@ -154,7 +210,7 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
       if (!game) return { kind: "not-found" } as const;
 
       const history = await runClock(tx, gameId, deps.now());
-      const decision = decide({ history, command: { type: "ConfirmPick", photoKey }, version, actor: access, now: deps.now() });
+      const decision = decide({ history, command: toCommand(photoKey), version, actor: access, now: deps.now() });
       const names = await displayNames(tx, gameId);
       if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
@@ -168,7 +224,7 @@ export async function confirmPick(deps: Deps, request: Request, gameId: string):
 
   if (outcome.kind !== "not-found") await sendTurnEmails(deps, gameId);
   if (outcome.kind !== "saved") {
-    // Nothing was confirmed, so the photo that came with it is not kept.
+    // Nothing was saved, so the photo that came with it is not kept.
     await discardPhoto();
     if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
     const { decision, names } = outcome;

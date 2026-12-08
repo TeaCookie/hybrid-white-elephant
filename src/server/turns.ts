@@ -41,7 +41,7 @@ export type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
  * One thing the host does to a game in progress: applies anything the clock has made due, decides, and saves. The body
  * carries the game version the host was looking at. `toCommand` turns the rest of the body into a command, or names why
  * it cannot. `check` looks at the database, with the game locked, for what the log alone cannot say (does this seat
- * exist?) and returns an error code to refuse with, or null.
+ * exist?) and returns an error code to refuse with, or null. `onSaved` writes whatever else must change along with the log.
  */
 export async function hostTurnAction(
   deps: Deps,
@@ -50,6 +50,7 @@ export async function hostTurnAction(
   request: Request,
   toCommand: (body: Record<string, unknown>) => Command | string,
   check?: (tx: Transaction, command: Command) => Promise<string | null>,
+  onSaved?: (tx: Transaction) => Promise<unknown>,
 ): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
   const body = await readObject(request);
@@ -77,6 +78,7 @@ export async function hostTurnAction(
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
+    await onSaved?.(tx);
     return { kind: "saved", board: deriveBoard(saved), names } as const;
   });
 

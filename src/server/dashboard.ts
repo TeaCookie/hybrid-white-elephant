@@ -1,4 +1,15 @@
-import { deriveBoard, stealBlock, turnClock, STEAL_REJECTION_MESSAGES, type Board, type BoardGift } from "@/engine";
+import {
+  deriveBoard,
+  finalSwapBlock,
+  finalSwapOrder,
+  finalSwapTurn,
+  stealBlock,
+  turnClock,
+  FINAL_SWAP_REJECTION_MESSAGES,
+  STEAL_REJECTION_MESSAGES,
+  type Board,
+  type BoardGift,
+} from "@/engine";
 import { checkClock } from "./clock";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
@@ -16,25 +27,46 @@ function stealView(board: Board, gift: BoardGift) {
   return reason ? { allowed: false, reason, message: STEAL_REJECTION_MESSAGES[reason] } : { allowed: true };
 }
 
+/** Whether whoever has the final swap could take this gift, and if not, why. Null when there is nobody to swap with. */
+function swapView(board: Board, gift: BoardGift) {
+  const swapper = finalSwapTurn(board);
+  if (!swapper || !gift.holder || gift.holder === swapper) return null;
+  const reason = finalSwapBlock(board, gift);
+  return reason ? { allowed: false, reason, message: FINAL_SWAP_REJECTION_MESSAGES[reason] } : { allowed: true };
+}
+
 /**
  * The dashboard of one game as every member (and the host) sees it: who is up now, the turn list in draw order, the
  * seed, and every gift with its photo, label, alt text, whether it is opened, who holds it, whether a pick of it is
  * pending, how often it has been stolen, whether it is locked and whether the player who is up may steal it (with the
  * reason if not). It never carries who brought a gift, where a photo is stored or anyone's email
  * address. Built from a board and the seats' names, so the same view can come back with an accepted action or with a
- * stale one. Only the host is told (`doubleMissed`) that a player has missed twice.
+ * stale one. Only the host is told (`doubleMissed`) that a player has missed twice. Once the regular turns are over it
+ * also says who is offered the final swap (`finalSwap`) and, per gift, whether whoever has it now may take it (`swap`).
  */
 export function dashboardView(deps: Deps, gameId: string, board: Board, names: Map<string, string | null>, forHost = false) {
   const turnHolder = board.turnHolder;
   const expires = stablePhotoExpiry(deps.now().getTime());
   const person = (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
   const pending = board.pendingPick;
+  const swapper = finalSwapTurn(board);
+  const swapOrder = board.regularTurnsOver && !board.ended ? finalSwapOrder(board) : [];
 
   return {
     id: gameId,
     name: board.name,
     version: board.version,
     drawn: board.draw !== null,
+    regularTurnsOver: board.regularTurnsOver,
+    // Screens swap the board for the reveal once this is true.
+    ended: board.ended,
+    // Null when no final swap is on offer: turns still to take, a percentage of zero, or the game over.
+    finalSwap: swapOrder.length
+      ? {
+          upNow: swapper ? person(swapper) : null,
+          order: swapOrder.map((id) => ({ ...person(id), done: board.finalSwapDone.includes(id) })),
+        }
+      : null,
     seed: board.draw?.seed ?? null,
     upNow: turnHolder ? person(turnHolder) : null,
     pendingPick: pending ? { ...person(pending.memberId), giftNumber: pending.giftNumber } : null,
@@ -64,6 +96,7 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
       stealCount: gift.stealCount,
       locked: gift.locked,
       steal: stealView(board, gift),
+      swap: swapView(board, gift),
     })),
   };
 }
