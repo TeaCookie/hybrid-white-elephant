@@ -211,6 +211,11 @@ describe("engine: board derived from the event log", () => {
       ruleVersions: [],
       finalSwapFrozen: false,
       removedPlayers: [],
+      withdrawnGifts: [],
+      withdrawing: [],
+      extraTurns: [],
+      departed: [],
+      withdrawnForGood: [],
       lastStep: null,
     });
   });
@@ -240,6 +245,11 @@ describe("engine: board derived from the event log", () => {
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
       finalSwapFrozen: false,
       removedPlayers: [],
+      withdrawnGifts: [],
+      withdrawing: [],
+      extraTurns: [],
+      departed: [],
+      withdrawnForGood: [],
       lastStep: null,
     });
   });
@@ -269,6 +279,11 @@ describe("engine: board derived from the event log", () => {
       ruleVersions: [{ version: 1, rules: DEFAULT_RULES, effectiveFromVersion: 1 }],
       finalSwapFrozen: false,
       removedPlayers: [],
+      withdrawnGifts: [],
+      withdrawing: [],
+      extraTurns: [],
+      departed: [],
+      withdrawnForGood: [],
       lastStep: null,
     });
   });
@@ -515,6 +530,7 @@ describe("engine: permission table", () => {
     SetTurn: { type: "SetTurn", memberId: "player-2" },
     AddPlayer: { type: "AddPlayer", memberId: "player-9" },
     RemovePlayer: { type: "RemovePlayer", memberId: "player-2" },
+    LeaveGame: { type: "LeaveGame", gift: "keep" },
   };
 
   /** Written out by hand, not read from the engine, so the test can fail when the table is wrong. */
@@ -537,6 +553,7 @@ describe("engine: permission table", () => {
     SetTurn: { host: true, helper: false, player: false },
     AddPlayer: { host: true, helper: false, player: false },
     RemovePlayer: { host: true, helper: false, player: false },
+    LeaveGame: { host: true, helper: true, player: true },
   };
 
   const actors: Record<Role, Actor> = { host, helper, player };

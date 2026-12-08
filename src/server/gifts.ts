@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type RegisteredGift } from "@/engine";
+import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type GameEvent, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
 import type { Deps } from "./deps";
@@ -167,11 +167,17 @@ export async function listGifts(deps: Deps, request: Request, gameId: string): P
     .orderBy(asc(members.createdAt), asc(members.id));
 
   const names = new Map(players.map((p) => [p.id, p.displayName]));
-  const gifts = registeredGifts(history).map((gift) => ({
+  const gifts = giftsInPlay(history).map((gift) => ({
     ...giftView(deps, gameId, gift),
     ...(access.role === "host" ? { broughtBy: broughtByView(gift, names) } : {}),
   }));
   return json({ gifts, players });
+}
+
+/** The registered gifts that have not been withdrawn from the game. */
+export function giftsInPlay(history: readonly GameEvent[]): RegisteredGift[] {
+  const inPlay = new Set(deriveBoard(history).gifts.map((g) => g.number));
+  return registeredGifts(history).filter((gift) => inPlay.has(gift.number));
 }
 
 function broughtByView(gift: RegisteredGift, names: Map<string, string | null>) {
@@ -183,7 +189,7 @@ export async function listMyGifts(deps: Deps, request: Request): Promise<Respons
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
   const history = await loadHistory(deps.db, me.gameId);
-  return json({ gifts: registeredGifts(history).map((gift) => giftView(deps, me.gameId, gift)) });
+  return json({ gifts: giftsInPlay(history).map((gift) => giftView(deps, me.gameId, gift)) });
 }
 
 /** The host or a helper adds, changes or clears a gift's alt text. Allowed at any time, even during someone's turn. */
