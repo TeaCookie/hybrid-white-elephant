@@ -1,10 +1,11 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
 import { and, asc, count, eq, gt, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
-import { decide, deriveBoard } from "@/engine";
+import { decide, deriveBoard, isGiftChoice } from "@/engine";
 import { emailSends, gameEvents, games, memberInvites, memberLoginCodes, members, memberSessions } from "@/db/schema";
 import { normaliseEmail } from "./accounts";
 import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
+import { leaveSeat } from "./leaving";
 import {
   decryptEmail,
   emailLookupHash,
@@ -510,7 +511,8 @@ const OPT_OUT_KINDS: readonly OptOutKind[] = ["stop-emails", "remove-me"];
 /**
  * Both opt-out links in every email end here, after the member confirms on the page the link opens
  * (the link itself changes nothing, so mail scanners cannot trigger it). The token is derived from the member's id,
- * so a link from any email, old or new, works.
+ * so a link from any email, old or new, works. "Remove me" takes them out of the game as well; the gift they brought
+ * stays unless the request says `gift: "withdraw"`.
  */
 export async function optOut(deps: Deps, request: Request): Promise<Response> {
   const body = await readObject(request);
@@ -522,31 +524,20 @@ export async function optOut(deps: Deps, request: Request): Promise<Response> {
     return json({ error: "invalid-link" }, 400);
   }
 
-  const now = deps.now().toISOString();
-  const found = await deps.db.transaction(async (tx) => {
-    if (kind === "stop-emails") {
-      const rows = await tx
-        .update(members)
-        .set({ emailsStoppedAt: sql`coalesce(${members.emailsStoppedAt}, ${now}::timestamptz)` })
-        .where(eq(members.id, memberId))
-        .returning({ id: members.id });
-      return rows.length > 0;
-    }
-    const rows = await tx
+  let found: boolean;
+  if (kind === "stop-emails") {
+    const now = deps.now().toISOString();
+    const rows = await deps.db
       .update(members)
-      .set({
-        emailCiphertext: null,
-        emailHash: null,
-        displayName: null,
-        displayNameKey: null,
-        removedAt: sql`coalesce(${members.removedAt}, ${now}::timestamptz)`,
-      })
+      .set({ emailsStoppedAt: sql`coalesce(${members.emailsStoppedAt}, ${now}::timestamptz)` })
       .where(eq(members.id, memberId))
       .returning({ id: members.id });
-    await tx.delete(memberSessions).where(eq(memberSessions.memberId, memberId));
-    await tx.delete(memberInvites).where(eq(memberInvites.memberId, memberId));
-    return rows.length > 0;
-  });
+    found = rows.length > 0;
+  } else {
+    const gift = body.gift ?? "keep";
+    if (!isGiftChoice(gift)) return json({ error: "invalid-gift-choice" }, 422);
+    found = await leaveSeat(deps, memberId, gift);
+  }
   if (!found) return json({ error: "invalid-link" }, 400);
   return json({ status: kind === "stop-emails" ? "emails-stopped" : "removed" });
 }
@@ -575,6 +566,8 @@ export async function listMembers(deps: Deps, hostId: string, gameId: string): P
       helper: board.helpers.includes(m.id),
       claimed: m.claimedAt !== null,
       emailsStopped: m.emailsStoppedAt !== null,
+      // Removed by the host. The seat and its address stay until the purge.
+      outOfGame: board.removedPlayers.includes(m.id),
     })),
   });
 }

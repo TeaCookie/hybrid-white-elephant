@@ -114,8 +114,16 @@ export type Command =
   | { type: "SetTurn"; memberId: string }
   /** The host adds a player after the draw. `position` is a place in the line still to play (0 is next); the default is the end. */
   | { type: "AddPlayer"; memberId: string; position?: number }
-  /** The host removes a player after the draw. Their gift returns to the pool, revealed and held by nobody. */
-  | { type: "RemovePlayer"; memberId: string };
+  /**
+   * The host removes a player. Whatever they held returns to the pool, revealed and held by nobody. `gift` says what
+   * happens to the gift they brought; it is kept unless the host says otherwise.
+   */
+  | { type: "RemovePlayer"; memberId: string; gift?: GiftChoice }
+  /** A member takes themselves out of the game, saying what happens to the gift they brought. It cannot be undone. */
+  | { type: "LeaveGame"; gift: GiftChoice };
+
+/** Whether the gift someone brought stays in the game when they go, or is taken out of it. */
+export type GiftChoice = "keep" | "withdraw";
 
 export type CommandType = Command["type"];
 
@@ -160,8 +168,16 @@ export type GameEvent =
   | { type: "TurnSet"; memberId: string; waiting: string[]; at: string }
   /** A player joined the turn order after the draw, or came back after being removed. `waiting` is the new line. */
   | { type: "PlayerAdded"; memberId: string; waiting: string[]; at: string }
-  /** A player left the turn order. Their draw position stays in the draw, and what they held returns to the pool. */
-  | { type: "PlayerRemoved"; memberId: string; at: string }
+  /**
+   * A player left the turn order. Their draw position stays in the draw, and what they held returns to the pool. `self`
+   * records that they left of their own accord, which nothing can take back; otherwise the host removed them.
+   */
+  | { type: "PlayerRemoved"; memberId: string; at: string; self?: true }
+  /**
+   * The gift a departing player brought is taken out of the game. While a pick of it is pending it waits, so the pick is
+   * not interrupted. Whoever holds it is owed an extra turn.
+   */
+  | { type: "GiftWithdrawn"; giftNumber: number; at: string; self?: true }
   /** The turn holder took an opened gift nobody held. It now belongs to them; the next turn starts. */
   | { type: "FreeGiftTaken"; memberId: string; giftNumber: number; at: string }
   /** Emitted by the draw for the first player; later turns come from the turn flow. */
@@ -251,8 +267,18 @@ export type Board = {
   /** Number of events in the log. */
   version: number;
   helpers: string[];
-  /** Registered gifts in the order they were registered. */
+  /** The gifts in the game, in the order they were registered. */
   gifts: BoardGift[];
+  /** Gifts taken out of the game by a departing player. They can no longer be picked, taken or held. */
+  withdrawnGifts: BoardGift[];
+  /** Gifts to be withdrawn once the pick pending on them has been dealt with. */
+  withdrawing: number[];
+  /** Players owed an extra turn because the gift they held was withdrawn, next first. They go before `waiting`. */
+  extraTurns: string[];
+  /** Members who left of their own accord. No undo brings them back. */
+  departed: string[];
+  /** Gifts withdrawn by members who left of their own accord. No undo brings them back. */
+  withdrawnForGood: number[];
   /** The draw, or null until the host has run it. */
   draw: Draw | null;
   /** The member whose turn it is, or null when no turn is under way. */
@@ -290,7 +316,7 @@ export type Board = {
   ruleVersions: RuleVersion[];
   /** True once the last regular turn has begun; the final-swap percentage can no longer change. */
   finalSwapFrozen: boolean;
-  /** Players taken out of the turn order after the draw. They keep their draw position, which is what lets one come back. */
+  /** Players who are out of the game. They keep any draw position, which is what lets one the host removed come back. */
   removedPlayers: string[];
   /** The step undo would take back next, or null when there is nothing to undo. */
   lastStep: LastStep | null;
@@ -338,6 +364,8 @@ export type Rejection =
   | "not-drawn"
   | "not-a-player"
   | "already-a-player"
+  | "already-left"
+  | "invalid-gift-choice"
   | "member-already-holds-gift"
   | "no-turn-under-way"
   | "nothing-to-undo"
@@ -417,6 +445,8 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   SetTurn: { roles: { host: true, helper: false, player: false }, oversight: false },
   AddPlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
   RemovePlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
+  // Anyone may take themselves out, at any point.
+  LeaveGame: { roles: { host: true, helper: true, player: true }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -580,7 +610,8 @@ export function shuffleWithSeed<T>(items: readonly T[], seed: string): T[] {
 
 /** What changes whenever the action passes to someone: their clock starts under the rules now in force. */
 function newTurn(board: Board, memberId: string, at: string) {
-  return { turnHolder: memberId, turnVersion: board.version + 1, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
+  // Acting now settles any extra turn they were owed.
+  return { extraTurns: board.extraTurns.filter((id) => id !== memberId), turnHolder: memberId, turnVersion: board.version + 1, turnStartedAt: at, turnRules: board.rules, reminded: false, doubleMissed: false };
 }
 
 /**
@@ -602,6 +633,25 @@ function turnStart(waiting: readonly string[], next: string, at: string): GameEv
   return { type: last ? "LastRegularTurnStarted" : "TurnStarted", memberId: next, at };
 }
 
+/**
+ * Takes a gift out of the game. Its holder is owed an extra turn, unless it is their turn and they have yet to finish it
+ * (`turnDone`), since that turn already gets them another gift.
+ */
+function withdraw(board: Board, giftNumber: number, turnDone = false): Board {
+  const withdrawing = board.withdrawing.filter((n) => n !== giftNumber);
+  const gift = board.gifts.find((g) => g.number === giftNumber);
+  if (!gift) return { ...board, withdrawing };
+  const { holder } = gift;
+  const owed = holder !== null && (turnDone || holder !== board.turnHolder) && !board.extraTurns.includes(holder);
+  return {
+    ...board,
+    withdrawing,
+    gifts: board.gifts.filter((g) => g !== gift),
+    withdrawnGifts: [...board.withdrawnGifts, { ...gift, holder: null }],
+    extraTurns: owed ? [...board.extraTurns, holder] : board.extraTurns,
+  };
+}
+
 export function deriveBoard(history: readonly GameEvent[]): Board {
   let board: Board = {
     created: false,
@@ -609,6 +659,11 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     version: 0,
     helpers: [],
     gifts: [],
+    withdrawnGifts: [],
+    withdrawing: [],
+    extraTurns: [],
+    departed: [],
+    withdrawnForGood: [],
     draw: null,
     turnHolder: null,
     waiting: [],
@@ -640,6 +695,9 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         at: event.at,
         before: board,
         ...(event.type === "PickConfirmed" ? { giftNumber: event.giftNumber, photoToFollow: event.photoKey === null } : {}),
+        ...(event.type === "GiftHolderSet"
+          ? { giftNumber: event.giftNumber, handedTo: event.memberId, settledExtraTurn: event.memberId !== null && board.extraTurns.includes(event.memberId) }
+          : {}),
       });
     }
     switch (event.type) {
@@ -683,6 +741,8 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         };
         break;
       case "DrawRun":
+        // What the host did before the draw can no longer be undone: going back past it would undo the draw as well.
+        steps.length = 0;
         board = { ...board, draw: { seed: event.seed, order: event.order, overridden: event.overridden }, waiting: event.order };
         break;
       case "GiftPicked":
@@ -701,6 +761,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           chain: null,
           gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, holder: event.memberId, photoToFollow: event.photoKey === null } : g)),
         };
+        if (board.withdrawing.includes(event.giftNumber)) board = withdraw(board, event.giftNumber, true);
         break;
       case "GiftStolen": {
         const steal: Steal = { memberId: event.memberId, fromMemberId: event.fromMemberId, giftNumber: event.giftNumber };
@@ -719,6 +780,8 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
       case "GiftHolderSet":
         board = {
           ...board,
+          // A player the host hands a gift is no longer left without one.
+          extraTurns: board.extraTurns.filter((id) => id !== event.memberId),
           gifts: board.gifts.map((g) =>
             g.number === event.giftNumber
               ? { ...g, holder: event.memberId, opened: g.opened || event.memberId !== null, photoToFollow: !g.opened && event.memberId !== null ? true : g.photoToFollow }
@@ -744,7 +807,9 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         board = {
           ...board,
           waiting: board.waiting.filter((id) => id !== event.memberId),
-          removedPlayers: [...board.removedPlayers, event.memberId],
+          removedPlayers: [...board.removedPlayers.filter((id) => id !== event.memberId), event.memberId],
+          departed: event.self ? [...board.departed, event.memberId] : board.departed,
+          extraTurns: board.extraTurns.filter((id) => id !== event.memberId),
           misses: without(board.misses, event.memberId),
           // Nobody can be "the last person they stole from" once one of the two has left.
           lastStolenFrom: Object.fromEntries(
@@ -754,6 +819,10 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
           pendingPick: board.pendingPick?.memberId === event.memberId ? null : board.pendingPick,
           gifts: board.gifts.map((g) => (g.holder === event.memberId ? { ...g, holder: null } : g)),
         };
+        break;
+      case "GiftWithdrawn":
+        if (event.self) board = { ...board, withdrawnForGood: [...board.withdrawnForGood, event.giftNumber] };
+        board = board.pendingPick?.giftNumber === event.giftNumber ? { ...board, withdrawing: [...board.withdrawing.filter((n) => n !== event.giftNumber), event.giftNumber] } : withdraw(board, event.giftNumber);
         break;
       case "FreeGiftTaken":
         board = {
@@ -796,6 +865,10 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         break;
       }
     }
+    // A pick that was holding up a withdrawal may have just gone.
+    for (const giftNumber of board.withdrawing) {
+      if (board.pendingPick?.giftNumber !== giftNumber) board = withdraw(board, giftNumber);
+    }
     const last = steps.at(-1);
     board = {
       ...board,
@@ -807,7 +880,7 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
   return board;
 }
 
-type Step = LastStep & { before: Board; giftNumber?: number; photoToFollow?: boolean };
+type Step = LastStep & { before: Board; giftNumber?: number; photoToFollow?: boolean; handedTo?: string | null; settledExtraTurn?: boolean };
 
 /** Whether an event begins a step, and of what kind. The turn start that follows belongs to the same step. */
 function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null {
@@ -833,7 +906,8 @@ function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null 
     case "PlayerAdded":
       return { kind: "add-player", hostOnly: true };
     case "PlayerRemoved":
-      return { kind: "remove-player", hostOnly: true };
+      // Leaving of one's own accord is not a step: it can never be taken back.
+      return event.self ? null : { kind: "remove-player", hostOnly: true };
     default:
       return null;
   }
@@ -852,10 +926,12 @@ function restoreStep(board: Board, step: Step, at: string): Board {
   // A gift that has been unwrapped stays revealed whatever step is taken back, and a photo that arrived since stays.
   // The one exception is the host saying who holds a wrapped gift: that edit is what revealed it, so undoing it wraps it.
   const unwraps = step.kind === "set-holder";
+  const gifts = [...board.gifts, ...board.withdrawnGifts].sort((a, b) => a.number - b.number);
+  const had = [...before.gifts, ...before.withdrawnGifts];
   let restored: Board = {
     ...board,
-    gifts: board.gifts.map((gift) => {
-      const was = before.gifts.find((g) => g.number === gift.number);
+    gifts: gifts.map((gift) => {
+      const was = had.find((g) => g.number === gift.number);
       if (!was) return gift;
       return {
         ...gift,
@@ -869,9 +945,21 @@ function restoreStep(board: Board, step: Step, at: string): Board {
   };
   // Editing a gift's holder or lock leaves the turn alone, so nothing about the turn is put back: a reminder sent or a
   // deadline missed since then stands.
-  if (step.kind === "set-holder" || step.kind === "set-lock") return restored;
+  if (step.kind === "set-holder" || step.kind === "set-lock") {
+    let extraTurns = restored.extraTurns;
+    if (step.settledExtraTurn && step.handedTo) extraTurns = [...extraTurns, step.handedTo];
+    // A gift withdrawn since the host handed it over: the extra turn goes to whoever held it before, not to them.
+    if (step.kind === "set-holder" && board.withdrawnGifts.some((g) => g.number === step.giftNumber)) {
+      if (!step.settledExtraTurn) extraTurns = extraTurns.filter((id) => id !== step.handedTo);
+      const holder = had.find((g) => g.number === step.giftNumber)?.holder;
+      if (holder && holder !== restored.turnHolder && !extraTurns.includes(holder)) extraTurns = [...extraTurns, holder];
+    }
+    return keepDepartures({ ...partition(restored, board.withdrawnGifts), extraTurns });
+  }
   restored = {
-    ...restored,
+    ...partition(restored, before.withdrawnGifts),
+    withdrawing: before.withdrawing,
+    extraTurns: before.extraTurns,
     draw: before.draw,
     waiting: before.waiting,
     removedPlayers: before.removedPlayers,
@@ -902,8 +990,72 @@ function restoreStep(board: Board, step: Step, at: string): Board {
   if (turnChanged && restored.turnHolder !== null && !restored.doubleMissed) {
     restored = { ...restored, ...newTurn(restored, restored.turnHolder, at) };
   }
-  return restored;
+  return keepDepartures(restored);
 }
+
+/** Splits a board's gifts, all together in `gifts`, back into those in the game and those withdrawn, which nobody holds. */
+function partition(board: Board, withdrawnGifts: readonly BoardGift[]): Board {
+  const withdrawn = new Set(withdrawnGifts.map((g) => g.number));
+  return {
+    ...board,
+    gifts: board.gifts.filter((g) => !withdrawn.has(g.number)),
+    withdrawnGifts: board.gifts.filter((g) => withdrawn.has(g.number)).map((g) => ({ ...g, holder: null })),
+  };
+}
+
+/**
+ * Takes out of a restored board whoever left of their own accord, and what they withdrew: undo never brings either
+ * back. If the turn comes back to someone who has left, nobody is up, and the undo passes the turn on.
+ */
+function keepDepartures(board: Board): Board {
+  const gone = (id: string) => board.departed.includes(id);
+  let kept: Board = {
+    ...board,
+    removedPlayers: [...board.removedPlayers.filter((id) => !gone(id)), ...board.departed],
+    waiting: board.waiting.filter((id) => !gone(id)),
+    extraTurns: board.extraTurns.filter((id) => !gone(id)),
+    misses: Object.fromEntries(Object.entries(board.misses).filter(([id]) => !gone(id))),
+    lastStolenFrom: Object.fromEntries(Object.entries(board.lastStolenFrom).filter(([thief, victim]) => !gone(thief) && !gone(victim))),
+    pendingPick: board.pendingPick && gone(board.pendingPick.memberId) ? null : board.pendingPick,
+    gifts: board.gifts.map((g) => (g.holder && gone(g.holder) ? { ...g, holder: null } : g)),
+  };
+  if (kept.turnHolder && gone(kept.turnHolder)) {
+    kept = { ...kept, turnHolder: null, turnVersion: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false };
+  }
+  for (const giftNumber of kept.withdrawnForGood) {
+    if (!kept.gifts.some((g) => g.number === giftNumber)) continue;
+    kept = kept.pendingPick?.giftNumber === giftNumber ? { ...kept, withdrawing: [...kept.withdrawing.filter((n) => n !== giftNumber), giftNumber] } : withdraw(kept, giftNumber);
+  }
+  return kept;
+}
+
+/** The turn that follows: an extra turn owed comes first, then the turn order; with neither, the regular turns are over. */
+function nextTurn(board: Board, at: string): GameEvent {
+  const next = board.extraTurns[0] ?? board.waiting[0];
+  return next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at);
+}
+
+/** What taking a member out of the game records, whether the host does it or they do. */
+function departure(history: readonly GameEvent[], board: Board, memberId: string, choice: GiftChoice, self: boolean, at: string): GameEvent[] {
+  const mark = self ? { self: true as const } : {};
+  const events: GameEvent[] = [{ type: "PlayerRemoved", memberId, at, ...mark }];
+  if (choice === "withdraw") {
+    for (const gift of registeredGifts(history)) {
+      // Leaving records the withdrawal even of a gift the host already withdrew, or is waiting to: that makes it permanent.
+      const toDo = board.gifts.some((g) => g.number === gift.number) && !board.withdrawing.includes(gift.number);
+      if (gift.broughtBy === memberId && (self || toDo)) {
+        events.push({ type: "GiftWithdrawn", giftNumber: gift.number, at, ...mark });
+      }
+    }
+  }
+  const after = deriveBoard([...history, ...events]);
+  // The turn passes on if it was theirs. If no turn was under way, an extra turn owed starts at once.
+  const passes = board.turnHolder === memberId || (board.turnHolder === null && after.extraTurns.length > 0);
+  if (board.draw && passes) events.push(nextTurn(after, at));
+  return events;
+}
+
+export const isGiftChoice = (value: unknown): value is GiftChoice => value === "keep" || value === "withdraw";
 
 /**
  * Every registered gift with the facts the board leaves out: who brought it and where its photo is stored.
@@ -1016,7 +1168,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (command.photoKey.trim() === "") return { ok: false, reason: "photo-required" };
       const altText = (command.altText ?? "").trim();
       if ([...altText].length > MAX_ALT_TEXT_LENGTH) return { ok: false, reason: "alt-text-too-long" };
-      const number = board.gifts.length + 1;
+      const number = board.gifts.length + board.withdrawnGifts.length + 1;
       return {
         ok: true,
         events: [{ type: "GiftRegistered", number, label: `Gift ${number}`, broughtBy, photoKey: command.photoKey, altText, at }],
@@ -1040,11 +1192,14 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (new Set(command.players).size !== command.players.length) return { ok: false, reason: "duplicate-players" };
       if (board.draw) return { ok: false, reason: "already-drawn" };
 
+      const players = command.players.filter((id) => !board.removedPlayers.includes(id));
+      if (players.length === 0) return { ok: false, reason: "no-players" };
+
       // Spare gifts are fine. Fewer gifts than players needs the host's say-so, and only then is it recorded as an override.
-      const fewerGiftsThanPlayers = board.gifts.length < command.players.length;
+      const fewerGiftsThanPlayers = board.gifts.length < players.length;
       if (fewerGiftsThanPlayers && !command.overrideShortGifts) return { ok: false, reason: "fewer-gifts-than-players" };
 
-      const order = shuffleWithSeed([...command.players].sort(), seed);
+      const order = shuffleWithSeed([...players].sort(), seed);
       return {
         ok: true,
         events: [
@@ -1085,10 +1240,9 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
       if (gift.holder !== null) return { ok: false, reason: "gift-not-free" };
       // The next turn starts here, as at a confirmation: the order resumes after whoever began this turn.
-      const next = board.waiting[0];
       return {
         ok: true,
-        events: [{ type: "FreeGiftTaken", memberId: actor.memberId, giftNumber: gift.number, at }, next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at)],
+        events: [{ type: "FreeGiftTaken", memberId: actor.memberId, giftNumber: gift.number, at }, nextTurn(board, at)],
       };
     }
     case "PickForPlayer": {
@@ -1165,6 +1319,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (memberId === "") return { ok: false, reason: "member-required" };
       if (!board.draw) return { ok: false, reason: "not-drawn" };
       if (isPlayer(board, memberId)) return { ok: false, reason: "already-a-player" };
+      if (board.departed.includes(memberId)) return { ok: false, reason: "already-left" };
       if (!board.turnHolder) return { ok: false, reason: "no-turn-under-way" };
       const position = command.position ?? board.waiting.length;
       if (!isInteger(position, 0, board.waiting.length)) return { ok: false, reason: "invalid-position" };
@@ -1173,14 +1328,19 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       return { ok: true, events: [{ type: "PlayerAdded", memberId, waiting, at }] };
     }
     case "RemovePlayer": {
-      if (!board.draw) return { ok: false, reason: "not-drawn" };
-      if (!isPlayer(board, command.memberId)) return { ok: false, reason: "not-a-player" };
-      const events: GameEvent[] = [{ type: "PlayerRemoved", memberId: command.memberId, at }];
-      if (board.turnHolder === command.memberId) {
-        const next = board.waiting[0];
-        events.push(next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at));
-      }
-      return { ok: true, events };
+      if (!board.created) return { ok: false, reason: "game-not-created" };
+      const choice = command.gift ?? "keep";
+      if (!isGiftChoice(choice)) return { ok: false, reason: "invalid-gift-choice" };
+      // Before the draw there is no list of players here: the caller says the seat exists.
+      const inGame = board.draw ? isPlayer(board, command.memberId) : !board.removedPlayers.includes(command.memberId);
+      if (!inGame) return { ok: false, reason: "not-a-player" };
+      return { ok: true, events: departure(history, board, command.memberId, choice, false, at) };
+    }
+    case "LeaveGame": {
+      if (!board.created) return { ok: false, reason: "game-not-created" };
+      if (!isGiftChoice(command.gift)) return { ok: false, reason: "invalid-gift-choice" };
+      if (board.departed.includes(actor.memberId)) return { ok: false, reason: "already-left" };
+      return { ok: true, events: departure(history, board, actor.memberId, command.gift, true, at) };
     }
     case "Undo": {
       const step = board.lastStep;
@@ -1189,7 +1349,11 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
         if (step.hostOnly) return { ok: false, reason: "host-only-step" };
         if (new Date(step.at) < undoLimit(board.rules, now)) return { ok: false, reason: "undo-limit-reached" };
       }
-      return { ok: true, events: [{ type: "StepUndone", kind: step.kind, undoneBy: actor.memberId, role: actor.role === "host" ? "host" : "helper", at }] };
+      const events: GameEvent[] = [{ type: "StepUndone", kind: step.kind, undoneBy: actor.memberId, role: actor.role === "host" ? "host" : "helper", at }];
+      // The turn may have come back to someone who has since left, or an extra turn may be owed with nobody up.
+      const after = deriveBoard([...history, ...events]);
+      if (after.draw && !after.turnHolder && (after.extraTurns.length > 0 || after.waiting.length > 0)) events.push(nextTurn(after, at));
+      return { ok: true, events };
     }
     case "ConfirmPick": {
       const pick = board.pendingPick;
@@ -1198,9 +1362,9 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
         { type: "PickConfirmed", memberId: pick.memberId, giftNumber: pick.giftNumber, confirmedBy: actor.memberId, photoKey: command.photoKey, at },
       ];
       // The next turn starts here, at confirmation, and not when the pick was made. After a chain of steals the line is
-      // untouched, so the order resumes after the player whose regular turn began it.
-      const next = board.waiting[0];
-      events.push(next === undefined ? { type: "RegularTurnsEnded", at } : turnStart(board.waiting, next, at));
+      // untouched, so the order resumes after the player whose regular turn began it. Confirming can itself withdraw
+      // the gift, so the board after it says who is next.
+      events.push(nextTurn(deriveBoard([...history, ...events]), at));
       return { ok: true, events };
     }
   }
@@ -1297,7 +1461,7 @@ export function clockEvents(history: readonly GameEvent[], now: Date, { reminder
   if (now >= clock.deadline) {
     if (board.misses[memberId]) return [{ type: "TurnDoubleMissed", memberId, at }];
     const line = [...board.waiting, memberId];
-    return [{ type: "TurnPushed", memberId, at }, turnStart(line, line[0]!, at)];
+    return [{ type: "TurnPushed", memberId, at }, nextTurn({ ...board, waiting: line }, at)];
   }
   if (now.getTime() >= clock.reminderAt.getTime() - reminderLeadMs && !board.reminded) return [{ type: "ReminderDue", memberId, at }];
   return [];

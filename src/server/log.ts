@@ -32,6 +32,7 @@ const STEP_NAMES: Record<StepKind, string> = {
  */
 export function buildLog(history: readonly GameEvent[], names: Map<string, string | null>, hostId: string): LogEntry[] {
   const labels = new Map<number, string>();
+  const withdrawn = new Set<number>();
   let drawn = false;
   const who = (id: string) => (id === hostId ? "The host" : (names.get(id) ?? "A former player"));
   const label = (number: number) => labels.get(number) ?? `Gift ${number}`;
@@ -93,9 +94,16 @@ export function buildLog(history: readonly GameEvent[], names: Map<string, strin
         text = `The host added ${who(event.memberId)} to the game after the draw.`;
         break;
       case "PlayerRemoved":
-        text = `The host removed ${who(event.memberId)} from the game.`;
+        text = event.self ? `${who(event.memberId)} left the game.` : `The host removed ${who(event.memberId)} from the game.`;
+        break;
+      case "GiftWithdrawn":
+        // Recorded again when a player the host removed later leaves; said once unless an undo came between.
+        if (withdrawn.has(event.giftNumber)) break;
+        withdrawn.add(event.giftNumber);
+        text = `${label(event.giftNumber)} was withdrawn from the game.`;
         break;
       case "StepUndone":
+        withdrawn.clear();
         text = `${event.role === "host" ? "The host" : `${who(event.undoneBy)} (helper)`} undid ${STEP_NAMES[event.kind]}.`;
         break;
       case "RegularTurnsEnded":

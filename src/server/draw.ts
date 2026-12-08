@@ -51,10 +51,13 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
     if (!game) return { kind: "not-found" } as const;
 
     const history = await loadHistory(tx, gameId);
-    const players = await tx
+    const seats = await tx
       .select({ id: members.id })
       .from(members)
       .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt), isNotNull(members.displayName)));
+    // A player the host has removed keeps their seat but does not play.
+    const { removedPlayers } = deriveBoard(history);
+    const players = seats.filter((seat) => !removedPlayers.includes(seat.id));
 
     const decision = decide({
       history,

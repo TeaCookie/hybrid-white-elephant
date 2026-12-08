@@ -45,7 +45,12 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
     // Who is still to take a regular turn after whoever is up, next first. Pushes and the host's moves change it.
     upNext: board.waiting.map(person),
     ...(forHost && board.doubleMissed && turnHolder ? { doubleMissed: person(turnHolder) } : {}),
-    turnList: drawPositions(board.draw?.order ?? [], names).map((entry) => ({ ...entry, upNow: entry.memberId === turnHolder })),
+    // Owed an extra turn because the gift they held was withdrawn; they go before `upNext`.
+    extraTurns: board.extraTurns.map(person),
+    // Only players still in the game, each with the draw position they have always had.
+    turnList: drawPositions(board.draw?.order ?? [], names)
+      .filter((entry) => !board.removedPlayers.includes(entry.memberId))
+      .map((entry) => ({ ...entry, upNow: entry.memberId === turnHolder })),
     gifts: board.gifts.map((gift) => ({
       ...giftView(deps, gameId, gift, expires),
       opened: gift.opened,

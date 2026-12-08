@@ -1,6 +1,8 @@
 import { and, eq, isNull, isNotNull } from "drizzle-orm";
+import { deriveBoard, isGiftChoice } from "@/engine";
 import { members } from "@/db/schema";
 import type { Deps } from "./deps";
+import { loadHistory } from "./handlers";
 import { UUID } from "./http";
 import { hostTurnAction } from "./turns";
 
@@ -79,9 +81,29 @@ export function addPlayer(deps: Deps, hostId: string, gameId: string, request: R
 }
 
 /**
- * The host removes a player after the draw: `{ version }`. Their draw position stays, whatever they held returns to the
- * pool revealed and held by nobody, and if they were up the turn passes on.
+ * The host removes a player: `{ version, gift? }`, where `gift` is what happens to the one they brought, "keep" (the
+ * default) or "withdraw". Their draw position stays, whatever they held returns to the pool revealed and held by
+ * nobody, and if they were up the turn passes on. Their seat and email stay until the game is purged.
  */
 export function removePlayer(deps: Deps, hostId: string, gameId: string, memberId: string, request: Request): Promise<Response> {
-  return hostTurnAction(deps, hostId, gameId, request, () => ({ type: "RemovePlayer", memberId }));
+  return hostTurnAction(
+    deps,
+    hostId,
+    gameId,
+    request,
+    ({ gift }) => {
+      if (gift !== undefined && !isGiftChoice(gift)) return "invalid-gift-choice";
+      return { type: "RemovePlayer", memberId, ...(gift === undefined ? {} : { gift }) };
+    },
+    async (tx) => {
+      // After the draw the log knows who plays. Before it, only the seats do.
+      if (deriveBoard(await loadHistory(tx, gameId)).draw) return null;
+      if (!UUID.test(memberId)) return "not-a-player";
+      const [seat] = await tx
+        .select({ id: members.id })
+        .from(members)
+        .where(and(eq(members.id, memberId), eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)));
+      return seat ? null : "not-a-player";
+    },
+  );
 }

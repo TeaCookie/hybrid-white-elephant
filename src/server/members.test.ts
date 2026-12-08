@@ -822,8 +822,8 @@ describe("the host's view of members", () => {
 
     expect(response.status).toBe(200);
     expect((await response.json()).members).toEqual([
-      { id: expect.any(String), email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false },
-      { id: expect.any(String), email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false },
+      { id: expect.any(String), email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
     ]);
     const [other] = await deps.db
       .insert(hosts)

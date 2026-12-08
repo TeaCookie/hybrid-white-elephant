@@ -29,7 +29,7 @@ Taking an opened, unlocked gift from the player who holds it. It completes immed
 _Avoid_: Swap, trade, take
 
 **Free pick**:
-Taking an opened gift that nobody holds, on your turn. It happens after an undone open, which leaves the gift revealed and unowned. It is not a **Steal**: it counts nothing, no steal rule or **Lock** applies, and the next turn starts at once.
+Taking an opened gift that nobody holds, on your turn. A gift is left that way by an undone open, by the **Host** setting its holder to nobody, or by its holder going out of the game. It is not a **Steal**: it counts nothing, no steal rule or **Lock** applies, and the next turn starts at once.
 _Avoid_: Steal (nothing is taken from anyone)
 
 **Undo**:
@@ -37,8 +37,20 @@ Taking back the most recent step, one at a time, last first. A step is a pick, a
 _Avoid_: Rollback, revert, delete
 
 **Direct edit**:
-A change the host makes straight to the game without playing it: who holds a gift, a gift's **Lock**, whose turn it is, and adding or removing a player after the draw. Each is a step the host can undo; a helper cannot. A removed player keeps their **Draw position**, and their gift returns to the pool as a **Free pick**.
+A change the host makes straight to the game without playing it: who holds a gift, a gift's **Lock**, whose turn it is, adding a player after the draw, and removing one at any point. Each is a step the host can undo (one made before the draw, only until the draw); a helper cannot. A player removed after the draw keeps their **Draw position**, and the gift they held returns to the pool as a **Free pick**.
 _Avoid_: Override, fix
+
+**Leaving**:
+A member taking themselves out of the game. Their email is deleted at once, and no **Undo** brings them back. It differs from the **Host** removing a player, which keeps the email until the purge and can be undone. Either way the gift they brought is kept or becomes a **Withdrawn gift**.
+_Avoid_: Quitting, unsubscribing (stopping emails keeps the seat)
+
+**Withdrawn gift**:
+A gift taken out of the game because the person who brought it went and it is not staying. Its holder gets an **Extra turn**. A **Pending pick** of it is not interrupted: the withdrawal happens once the pick is confirmed.
+_Avoid_: Deleted gift, removed gift
+
+**Extra turn**:
+A turn owed to the holder of a **Withdrawn gift**. It comes right after the current turn is over, including any **Chain** it started, and before the rest of the **Turn order**.
+_Avoid_: Bonus turn, replacement turn
 
 **Chain**:
 One regular turn and the **Steals** that follow from it, ending when someone opens a gift. The draw order then resumes after the player whose regular turn began it.
