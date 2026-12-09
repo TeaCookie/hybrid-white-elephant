@@ -1,6 +1,6 @@
 # hybrid-white-elephant
 
-A mobile-first web app for running a white elephant gift exchange across a hybrid team. See [CONTEXT.md](CONTEXT.md) for the glossary.
+A mobile-first web app for running a white elephant gift exchange across a hybrid team. See [CONTEXT.md](CONTEXT.md) for the glossary and the [specification index](spec/README.md) for task-oriented product and engineering requirements.
 
 ## Stack
 
