@@ -26,13 +26,6 @@ export const CheckIcon = () => (
   </Icon>
 );
 
-export const WarningIcon = () => (
-  <Icon size={22} stroke={2.4}>
-    <path d="M12 3l10 18H2L12 3z" />
-    <path d="M12 10v5M12 18.2v.1" />
-  </Icon>
-);
-
 export const RefreshIcon = () => (
   <Icon>
     <path d="M21 12a9 9 0 1 1-3-6.7" />

@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { CheckIcon, WarningIcon } from "./icons";
+import { CheckIcon } from "./icons";
 
 /** A big number with its name, such as how many players there are. Read out together, as one group. */
 export function Stat({ label, value }: { label: string; value: number }) {
@@ -14,11 +14,11 @@ export function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-/** A message about the state of things. The icon and the words carry it, never the colour alone. */
-export function Banner({ tone, children }: { tone: "ok" | "warn"; children: ReactNode }) {
+/** Good news about the state of things. The icon and the words carry it, never the colour alone. */
+export function OkBanner({ children }: { children: ReactNode }) {
   return (
-    <div className={`we-banner we-banner-${tone}`} style={{ alignItems: "center" }}>
-      {tone === "ok" ? <CheckIcon /> : <WarningIcon />}
+    <div className="we-banner we-banner-ok" role="status" style={{ alignItems: "center" }}>
+      <CheckIcon />
       <span>{children}</span>
     </div>
   );

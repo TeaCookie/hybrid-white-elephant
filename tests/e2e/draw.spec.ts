@@ -32,7 +32,7 @@ test.describe("the host's draw screen", () => {
     await expect(page.getByRole("banner").getByText("Host", { exact: true })).toBeVisible();
     await expect(stat(page, "Players")).toContainText("3");
     await expect(stat(page, "Gifts with photos")).toContainText("4");
-    await expect(page.getByText("Every player can get a gift. You can run the draw.")).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("Every player can get a gift. You can run the draw.");
     await expect(seedBox(page)).toHaveValue(/^[a-z]+-[a-z]+-\d{4}$/);
     await expect(seedBox(page)).not.toBeEditable();
     await expect(page.getByText("Display names lock when you run the draw.")).toBeVisible();
@@ -73,7 +73,7 @@ test.describe("the host's draw screen", () => {
     await page.getByRole("button", { name: "Yes, run it" }).click();
 
     await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeFocused();
-    await expect(page.getByText("The game is in progress.")).toBeVisible();
+    await expect(page.getByRole("status")).toHaveText("The game is in progress.");
     await expect(seedBox(page)).toHaveValue(seed);
     const board = await boardOf(page, gameId);
     expect(board.draw.seed).toBe(seed);
@@ -99,10 +99,10 @@ test.describe("the host's draw screen", () => {
   test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {
     const gameId = await openDraw(page);
     const other = await page.context().newPage();
-    const added = await other.request.post(`/api/games/${gameId}/rules`, {
+    const changed = await other.request.post(`/api/games/${gameId}/rules`, {
       data: { changes: { stealLimit: 2 }, version: (await boardOf(page, gameId)).version },
     });
-    expect(added.ok()).toBe(true);
+    expect(changed.ok()).toBe(true);
 
     await runButton(page).click();
     await page.getByRole("button", { name: "Yes, run it" }).click();
@@ -114,6 +114,45 @@ test.describe("the host's draw screen", () => {
     await runButton(page).click();
     await page.getByRole("button", { name: "Yes, run it" }).click();
     await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeVisible();
+  });
+
+  test("does not run when a player joined after the screen was opened, until the host has seen the new count", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
+    await page.goto(`/games/${gameId}/draw`);
+    await runButton(page).click();
+    await join("Tomas");
+
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
+    await expect(stat(page, "Players")).toContainText("4");
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+  });
+
+  test("keeps the screen and says so when the connection drops as the draw is run", async ({ page }) => {
+    await openDraw(page);
+    await runButton(page).click();
+    await page.route("**/api/games/*/draw", (route) => route.abort());
+
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: "We could not reach the server" })).toBeVisible();
+    await expect(runButton(page)).toBeFocused();
+  });
+
+  test("shows the longest suggested seed in full", async ({ page }) => {
+    // Makes the suggestion one of the longest the word lists can give.
+    await page.addInitScript(() => {
+      const picks = [8322, 1, 6];
+      crypto.getRandomValues = ((array: Uint32Array) => {
+        array[0] = picks.shift() ?? 0;
+        return array;
+      }) as typeof crypto.getRandomValues;
+    });
+    await openDraw(page);
+
+    await expect(seedBox(page)).toHaveValue("bright-lantern-8322");
+    expect(await seedBox(page).evaluate((input) => input.scrollWidth <= input.clientWidth)).toBe(true);
   });
 
   test("tells a visitor who is not signed in, and hides a game that is not theirs", async ({ page, browser }) => {

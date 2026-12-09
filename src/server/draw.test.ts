@@ -254,8 +254,6 @@ describe("what the host sees before running the draw", () => {
     expect(response.headers.get("cache-control")).toBe("no-store");
     // Ada, Bob and Hana. Cy does not play, and Dee has no name yet.
     expect(await response.json()).toEqual({
-      id: gameId,
-      name: "Office exchange",
       version: await boardVersion(),
       players: 3,
       gifts: 3,

@@ -567,6 +567,12 @@ export function rulesInForce(board: Board, boardVersion: number): Rules {
   return found ?? board.ruleVersions[0]?.rules ?? DEFAULT_RULES;
 }
 
+/** Why a draw of this many players cannot simply go ahead, or null. The host may override a shortage of gifts. */
+export function drawBlock(board: Board, players: number): "no-players" | "fewer-gifts-than-players" | null {
+  if (players === 0) return "no-players";
+  return board.gifts.length < players ? "fewer-gifts-than-players" : null;
+}
+
 // --- The seeded shuffle -----------------------------------------------------
 
 /** Turns the seed text into a 32-bit number (the xmur3 string hash). */
@@ -1196,7 +1202,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (players.length === 0) return { ok: false, reason: "no-players" };
 
       // Spare gifts are fine. Fewer gifts than players needs the host's say-so, and only then is it recorded as an override.
-      const fewerGiftsThanPlayers = board.gifts.length < players.length;
+      const fewerGiftsThanPlayers = drawBlock(board, players.length) === "fewer-gifts-than-players";
       if (fewerGiftsThanPlayers && !command.overrideShortGifts) return { ok: false, reason: "fewer-gifts-than-players" };
 
       const order = shuffleWithSeed([...players].sort(), seed);

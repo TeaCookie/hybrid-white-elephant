@@ -8,6 +8,20 @@ import { hashToken } from "../../src/server/passwords";
 import { jpeg } from "../photo-fixtures";
 import { databaseUrlFile } from "./database-url";
 
+/** A player takes a seat and chooses a name. */
+async function joinGame(gameId: string, name: string): Promise<string> {
+  const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
+  try {
+    const [member] = await db
+      .insert(members)
+      .values({ gameId, plays: true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+      .returning({ id: members.id });
+    return member!.id;
+  } finally {
+    await close();
+  }
+}
+
 /**
  * A signed-in host with a new game in the running app: the browser context gets the host's session. Accounts and seats
  * are written to the database (their emailed links stay inside the app's fake adapter); the game and its gifts go
@@ -30,13 +44,7 @@ export async function seedGame(context: BrowserContext, options: { players: stri
     const gameId: string = (await created.json()).id;
 
     const seats: string[] = [];
-    for (const name of options.players) {
-      const [member] = await db
-        .insert(members)
-        .values({ gameId, plays: true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
-        .returning({ id: members.id });
-      seats.push(member!.id);
-    }
+    for (const name of options.players) seats.push(await joinGame(gameId, name));
 
     for (let i = 0; i < options.gifts; i++) {
       const response = await context.request.post(`/api/games/${gameId}/gifts`, {
@@ -47,7 +55,7 @@ export async function seedGame(context: BrowserContext, options: { players: stri
       });
       expect(response.status()).toBe(201);
     }
-    return { gameId };
+    return { gameId, join: (name: string) => joinGame(gameId, name) };
   } finally {
     await close();
   }

@@ -7,8 +7,14 @@ describe("a new draw seed", () => {
     for (let i = 0; i < 200; i++) expect(newSeed()).toMatch(/^[a-z]{3,6}-[a-z]{3,7}-\d{4}$/);
   });
 
-  it("is short enough to show on a 320px phone", () => {
-    expect(newSeed((below) => below - 1).length).toBeLessThanOrEqual(18);
+  it("is never longer than 19 characters, which fits a 320px phone", () => {
+    // Every pair of words: ask for each word index in turn.
+    for (let first = 0; first < 12; first++) {
+      for (let second = 0; second < 12; second++) {
+        const picks = [9999, first, second];
+        expect(newSeed(() => picks.shift()!).length).toBeLessThanOrEqual(19);
+      }
+    }
   });
 
   it("is never the one it replaces", () => {

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import { decide, deriveBoard, type Board } from "@/engine";
+import { decide, deriveBoard, drawBlock, type Board } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
@@ -50,11 +50,10 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
   const board = deriveBoard(await loadHistory(deps.db, gameId));
   const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board)).length;
-  const gifts = board.gifts.length;
-  const blocked = board.draw ? null : players === 0 ? "no-players" : gifts < players ? "fewer-gifts-than-players" : null;
+  const blocked = board.draw ? null : drawBlock(board, players);
 
   return json(
-    { id: gameId, name: board.name, version: board.version, players, gifts, blocked, seed: board.draw?.seed ?? null },
+    { version: board.version, players, gifts: board.gifts.length, blocked, seed: board.draw?.seed ?? null },
     200,
     { "cache-control": "no-store" },
   );

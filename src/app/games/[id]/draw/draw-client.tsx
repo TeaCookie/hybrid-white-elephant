@@ -5,7 +5,7 @@ import { newSeed } from "@/client/draw-seed";
 import { BlockedButton, Button, LinkButton } from "@/ui/buttons";
 import { LockIcon, RefreshIcon } from "@/ui/icons";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
-import { Banner, Stat } from "@/ui/status";
+import { OkBanner, Stat } from "@/ui/status";
 
 /** What GET /api/games/[id]/draw answers. The server decides whether the draw is blocked. */
 type DrawStatus = {
@@ -17,7 +17,7 @@ type DrawStatus = {
 };
 type View = { kind: "loading" | "signed-out" | "missing" | "failed" } | { kind: "ready"; status: DrawStatus };
 
-const STALE = "The game changed since you opened this screen. Check the counts, then run the draw again.";
+const STALE = "The game changed since you opened this screen, so the draw did not run. Check the counts.";
 const NOT_RUN = "The draw did not run. Try again.";
 const OFFLINE = "We could not reach the server. Check your connection and try again.";
 
@@ -33,23 +33,30 @@ export function DrawClient({ gameId }: { gameId: string }) {
   const [asking, setAsking] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  /** True when the draw ran from this screen, so focus moves to the new heading. */
-  const [ranHere, setRanHere] = useState(false);
+  /** True once the draw has been asked for here, so that if it has run, focus moves to the new heading. */
+  const [tried, setTried] = useState(false);
 
-  const load = useCallback(async () => {
+  /** Fetches the latest state and shows it. Answers null, leaving the view to the caller, when that fails. */
+  const refresh = useCallback(async (): Promise<DrawStatus | null> => {
     try {
       const response = await fetch(`/api/games/${gameId}/draw`, { cache: "no-store" });
-      if (response.status === 401) return setView({ kind: "signed-out" });
-      if (response.status === 404) return setView({ kind: "missing" });
-      if (!response.ok) return setView({ kind: "failed" });
+      if (response.status === 401) setView({ kind: "signed-out" });
+      if (response.status === 404) setView({ kind: "missing" });
+      if (!response.ok) return null;
       const status: DrawStatus = await response.json();
       // Made here, not on the server's first render, and kept when the counts are fetched again.
       setSeed((current) => current || newSeed());
       setView({ kind: "ready", status });
+      return status;
     } catch {
-      setView({ kind: "failed" });
+      return null;
     }
   }, [gameId]);
+
+  const load = useCallback(async () => {
+    // A refusal has already set its own view; anything else that fails on a first load is "failed".
+    if (!(await refresh())) setView((view) => (view.kind === "loading" || view.kind === "failed" ? { kind: "failed" } : view));
+  }, [refresh]);
 
   useEffect(() => {
     void load();
@@ -67,29 +74,34 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const focusOnArrival = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
 
-  async function run(version: number) {
+  async function run(shown: DrawStatus) {
     if (running) return;
     setRunning(true);
+    setTried(true);
     setError("");
     try {
-      const response = await fetch(`/api/games/${gameId}/draw`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ seed, version }),
-      });
-      if (response.ok) {
-        setRanHere(true);
-      } else {
-        const body: { error?: string } = await response.json().catch(() => ({}));
-        // These are explained by what the screen shows once it has the latest state.
-        const shownByReload = ["already-drawn", "fewer-gifts-than-players", "no-players", "not-found", "not-signed-in"];
-        if (!shownByReload.includes(body.error ?? "")) setError(body.error === "stale-version" ? STALE : NOT_RUN);
+      // Players joining does not change the game's version, so check the counts the host is agreeing to.
+      const latest = await refresh();
+      if (!latest) setError(OFFLINE);
+      else if (latest.players !== shown.players || latest.gifts !== shown.gifts) setError(STALE);
+      else if (latest.seed === null) {
+        const response = await fetch(`/api/games/${gameId}/draw`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ seed, version: shown.version }),
+        });
+        if (!response.ok) {
+          const body: { error?: string } = await response.json().catch(() => ({}));
+          setError(body.error === "stale-version" ? STALE : NOT_RUN);
+        }
+        // Whatever happened, show what the server now says.
+        await refresh();
       }
     } catch {
       setError(OFFLINE);
+      // A lost reply may hide a draw that did run.
+      await refresh();
     }
-    // Whatever happened, show what the server now says: a lost reply may hide a draw that did run.
-    await load();
     setAsking(false);
     setRunning(false);
   }
@@ -124,7 +136,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
     <PageShell role={<RoleChip>Host</RoleChip>}>
       <div className="we-stack" style={{ gap: 10 }}>
         {drawn ? (
-          <h1 key="drawn" ref={ranHere ? focusOnArrival : undefined} tabIndex={-1} className="we-display we-page-title">
+          <h1 key="drawn" ref={tried ? focusOnArrival : undefined} tabIndex={-1} className="we-display we-page-title">
             The draw has run
           </h1>
         ) : (
@@ -143,9 +155,9 @@ export function DrawClient({ gameId }: { gameId: string }) {
       </div>
 
       {drawn ? (
-        <Banner tone="ok">The game is in progress.</Banner>
+        <OkBanner>The game is in progress.</OkBanner>
       ) : status.blocked ? null : (
-        <Banner tone="ok">Every player can get a gift. You can run the draw.</Banner>
+        <OkBanner>Every player can get a gift. You can run the draw.</OkBanner>
       )}
 
       <Card>
@@ -198,10 +210,10 @@ export function DrawClient({ gameId }: { gameId: string }) {
                     Names lock and every gift&apos;s draw position becomes permanent. This can&apos;t be undone.
                   </p>
                   <div className="we-confirm-actions">
-                    <Button ref={notYet} onClick={() => !running && setAsking(false)}>
+                    <Button ref={notYet} aria-disabled={running} onClick={() => !running && setAsking(false)}>
                       Not yet
                     </Button>
-                    <Button variant="primary" aria-disabled={running} onClick={() => void run(status.version)}>
+                    <Button variant="primary" aria-disabled={running} onClick={() => void run(status)}>
                       {running ? "Running…" : "Yes, run it"}
                     </Button>
                   </div>
