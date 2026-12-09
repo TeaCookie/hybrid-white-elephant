@@ -1,0 +1,2 @@
+**Dashboard**
+- Everyone sees the turn list, every gift's photo, label, alt text, opened state, holder and lock state. Dashboard state refreshes by polling every 15 to 30 seconds. The server is the only source of truth.
