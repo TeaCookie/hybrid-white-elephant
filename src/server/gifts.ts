@@ -71,6 +71,16 @@ export function openedPhotoView(deps: Deps, gameId: string, giftNumber: number, 
   return `/api/games/${gameId}/gifts/${giftNumber}/photo?kind=opened&exp=${expires}&sig=${sig}`;
 }
 
+/** The link to an opened gift's photo, or null while it is wrapped or its photo is still to follow. */
+export function openedPhotoUrl(deps: Deps, gameId: string, gift: { number: number; opened: boolean; photoToFollow: boolean }, expires: number) {
+  return gift.opened && !gift.photoToFollow ? openedPhotoView(deps, gameId, gift.number, expires) : null;
+}
+
+/** A member as views name them. The name is null once they have left and it has been deleted. */
+export function personFrom(names: Map<string, string | null>) {
+  return (memberId: string) => ({ memberId, displayName: names.get(memberId) ?? null });
+}
+
 /**
  * The host or a helper registers one wrapped gift: a photo, who brought it, and optionally alt text. The label
  * ("Gift 7") is assigned here, in order. The photo goes to private storage under a random key; the game's event log

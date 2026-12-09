@@ -22,6 +22,8 @@ const STEP_NAMES: Record<StepKind, string> = {
   "set-turn": "a change of whose turn it is",
   "add-player": "a player being added",
   "remove-player": "a player being removed",
+  swap: "a final swap",
+  "swap-pass": "a passed final swap",
 };
 
 /**
@@ -105,6 +107,18 @@ export function buildLog(history: readonly GameEvent[], names: Map<string, strin
       case "StepUndone":
         withdrawn.clear();
         text = `${event.role === "host" ? "The host" : `${who(event.undoneBy)} (helper)`} undid ${STEP_NAMES[event.kind]}.`;
+        break;
+      case "FinalSwapMade":
+        text = `${who(event.memberId)} swapped ${label(event.ownGiftNumber)} for ${who(event.withMemberId)}'s ${label(event.giftNumber)} in the final swap.`;
+        break;
+      case "FinalSwapPassed":
+        text = `${who(event.memberId)} passed on the final swap.`;
+        break;
+      case "UnclaimedGiftOpened":
+        text = `${who(event.openedBy)} opened the unclaimed ${label(event.giftNumber)}.`;
+        break;
+      case "GameEnded":
+        text = "The host ended the game.";
         break;
       case "RegularTurnsEnded":
         text = "All the regular turns are done.";

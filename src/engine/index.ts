@@ -120,7 +120,15 @@ export type Command =
    */
   | { type: "RemovePlayer"; memberId: string; gift?: GiftChoice }
   /** A member takes themselves out of the game, saying what happens to the gift they brought. It cannot be undone. */
-  | { type: "LeaveGame"; gift: GiftChoice };
+  | { type: "LeaveGame"; gift: GiftChoice }
+  /** The player whose final swap it is trades the gift they hold for this one. Nothing is counted or locked. */
+  | { type: "FinalSwap"; giftNumber: number }
+  /** The player whose final swap it is keeps what they have. */
+  | { type: "PassFinalSwap" }
+  /** Once the regular turns are over, a helper or the host opens and photographs a gift nobody holds. */
+  | { type: "OpenUnclaimedGift"; giftNumber: number; photoKey: string }
+  /** The host ends the game, which brings on the reveal. Nothing can be played or undone afterwards. */
+  | { type: "EndGame" };
 
 /** Whether the gift someone brought stays in the game when they go, or is taken out of it. */
 export type GiftChoice = "keep" | "withdraw";
@@ -190,7 +198,12 @@ export type GameEvent =
    * The most recent step was taken back. Nothing in the log is ever removed: the board stops counting that step, and
    * this event records who took it back and what it was.
    */
-  | { type: "StepUndone"; kind: StepKind; undoneBy: string; role: "host" | "helper"; at: string };
+  | { type: "StepUndone"; kind: StepKind; undoneBy: string; role: "host" | "helper"; at: string }
+  /** `memberId` gave `ownGiftNumber` to `withMemberId` and took `giftNumber` in exchange. */
+  | { type: "FinalSwapMade"; memberId: string; withMemberId: string; giftNumber: number; ownGiftNumber: number; at: string }
+  | { type: "FinalSwapPassed"; memberId: string; at: string }
+  | { type: "UnclaimedGiftOpened"; giftNumber: number; openedBy: string; photoKey: string; at: string }
+  | { type: "GameEnded"; at: string };
 
 /**
  * What a step was. A step is one thing a person (or the clock) did that undo can take back, together with the turn
@@ -207,7 +220,9 @@ export type StepKind =
   | "set-lock"
   | "set-turn"
   | "add-player"
-  | "remove-player";
+  | "remove-player"
+  | "swap"
+  | "swap-pass";
 
 /** The step undo would take back next. `hostOnly` steps are the host's own edits, which a helper may not undo. */
 export type LastStep = { kind: StepKind; at: string; hostOnly: boolean };
@@ -320,6 +335,14 @@ export type Board = {
   removedPlayers: string[];
   /** The step undo would take back next, or null when there is nothing to undo. */
   lastStep: LastStep | null;
+  /** True after the draw while nobody has a turn: the time for final swaps, unclaimed gifts and ending the game. */
+  regularTurnsOver: boolean;
+  /** Players who have made or passed up their final swap. */
+  finalSwapDone: string[];
+  /** Gifts opened because nobody claimed them. They have been unwrapped, so no undo wraps them again. */
+  openedUnclaimed: number[];
+  /** True once the host has ended the game. */
+  ended: boolean;
 };
 
 /** Why a steal of an opened gift is against the locks or the rules. */
@@ -352,8 +375,37 @@ export function isStealRejection(reason: string): reason is StealRejection {
   return Object.hasOwn(STEAL_REJECTION_MESSAGES, reason);
 }
 
+export type FinalSwapRejection =
+  | "not-your-turn"
+  | "no-gift-to-swap"
+  | "unknown-gift"
+  | "gift-not-opened"
+  | "gift-unowned"
+  | "own-gift"
+  | "gift-locked"
+  | "own-gift-locked";
+
+/** What a player is told when a final swap is refused. */
+export const FINAL_SWAP_REJECTION_MESSAGES: Record<FinalSwapRejection, string> = {
+  "not-your-turn": "It isn't your final swap.",
+  "no-gift-to-swap": "You aren't holding a gift, so you have nothing to swap.",
+  "unknown-gift": "That gift isn't in this game.",
+  "gift-not-opened": "This gift hasn't been opened, so it can't be swapped for.",
+  "gift-unowned": "Nobody holds this gift, so there is nobody to swap with.",
+  "own-gift": "You already hold this gift.",
+  "gift-locked": "This gift is locked, so it can't be swapped.",
+  "own-gift-locked": "Your gift is locked, so you can't swap it.",
+};
+
+export function isFinalSwapRejection(reason: string): reason is FinalSwapRejection {
+  return Object.hasOwn(FINAL_SWAP_REJECTION_MESSAGES, reason);
+}
+
 export type Rejection =
   | StealRejection
+  | FinalSwapRejection
+  | "turns-not-over"
+  | "game-ended"
   | "name-required"
   | "already-created"
   | "game-not-created"
@@ -447,6 +499,12 @@ export const PERMISSIONS: Record<CommandType, { roles: Record<Role, boolean>; ov
   RemovePlayer: { roles: { host: true, helper: false, player: false }, oversight: false },
   // Anyone may take themselves out, at any point.
   LeaveGame: { roles: { host: true, helper: true, player: true }, oversight: false },
+  // Like a pick, whose swap it is gets checked in decide.
+  FinalSwap: { roles: { host: true, helper: true, player: true }, oversight: false },
+  PassFinalSwap: { roles: { host: true, helper: true, player: true }, oversight: false },
+  // Physical work on a gift nobody holds, so it reviews nobody's turn.
+  OpenUnclaimedGift: { roles: { host: true, helper: true, player: false }, oversight: false },
+  EndGame: { roles: { host: true, helper: false, player: false }, oversight: false },
 };
 
 // --- Rules ------------------------------------------------------------------
@@ -683,6 +741,10 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
     finalSwapFrozen: false,
     removedPlayers: [],
     lastStep: null,
+    regularTurnsOver: false,
+    finalSwapDone: [],
+    openedUnclaimed: [],
+    ended: false,
   };
   // Each step keeps the board as it stood just before it, so undo can put the game back exactly.
   const steps: Step[] = [];
@@ -864,15 +926,45 @@ export function deriveBoard(history: readonly GameEvent[]): Board {
         if (undone) board = restoreStep({ ...board, version }, undone, event.at);
         break;
       }
+      case "FinalSwapMade":
+        board = {
+          ...board,
+          finalSwapDone: [...board.finalSwapDone, event.memberId],
+          gifts: board.gifts.map((g) => {
+            if (g.number === event.giftNumber) return { ...g, holder: event.memberId };
+            if (g.number === event.ownGiftNumber) return { ...g, holder: event.withMemberId };
+            return g;
+          }),
+        };
+        break;
+      case "FinalSwapPassed":
+        board = { ...board, finalSwapDone: [...board.finalSwapDone, event.memberId] };
+        break;
+      case "UnclaimedGiftOpened":
+        board = {
+          ...board,
+          openedUnclaimed: [...board.openedUnclaimed, event.giftNumber],
+          gifts: board.gifts.map((g) => (g.number === event.giftNumber ? { ...g, opened: true, photoToFollow: false } : g)),
+        };
+        break;
+      case "GameEnded":
+        // A game ended with a turn still open (nothing left to open) leaves nobody up and no clock running.
+        board = { ...board, ended: true, turnHolder: null, turnVersion: null, turnStartedAt: null, turnRules: null, reminded: false, doubleMissed: false, chain: null };
+        break;
     }
     // A pick that was holding up a withdrawal may have just gone.
     for (const giftNumber of board.withdrawing) {
       if (board.pendingPick?.giftNumber !== giftNumber) board = withdraw(board, giftNumber);
     }
+    // With nobody left waiting after the draw, the last regular turn has begun (or all are over), however that came about:
+    // players leaving can make it so without a turn-start event saying it.
+    const lastTurnBegun = board.draw !== null && board.waiting.length === 0;
     const last = steps.at(-1);
     board = {
       ...board,
       version,
+      finalSwapFrozen: board.finalSwapFrozen || lastTurnBegun,
+      regularTurnsOver: board.draw !== null && board.turnHolder === null,
       turnClockRunning: board.turnHolder !== null && board.pendingPick === null,
       lastStep: last ? { kind: last.kind, at: last.at, hostOnly: last.hostOnly } : null,
     };
@@ -895,6 +987,10 @@ function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null 
       return { kind: "free-pick", hostOnly: false };
     case "TurnPushed":
       return { kind: "push", hostOnly: false };
+    case "FinalSwapMade":
+      return { kind: "swap", hostOnly: false };
+    case "FinalSwapPassed":
+      return { kind: "swap-pass", hostOnly: false };
     case "TurnMoved":
       return { kind: "move", hostOnly: true };
     case "GiftHolderSet":
@@ -924,8 +1020,9 @@ function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null 
 function restoreStep(board: Board, step: Step, at: string): Board {
   const { before } = step;
   // A gift that has been unwrapped stays revealed whatever step is taken back, and a photo that arrived since stays.
-  // The one exception is the host saying who holds a wrapped gift: that edit is what revealed it, so undoing it wraps it.
-  const unwraps = step.kind === "set-holder";
+  // The one exception is the host saying who holds a wrapped gift: that edit is what revealed it, so undoing it wraps it,
+  // unless the gift has since been opened as unclaimed.
+  const unwraps = (number: number) => step.kind === "set-holder" && number === step.giftNumber && !board.openedUnclaimed.includes(number);
   const gifts = [...board.gifts, ...board.withdrawnGifts].sort((a, b) => a.number - b.number);
   const had = [...before.gifts, ...before.withdrawnGifts];
   let restored: Board = {
@@ -935,8 +1032,8 @@ function restoreStep(board: Board, step: Step, at: string): Board {
       if (!was) return gift;
       return {
         ...gift,
-        opened: unwraps ? was.opened : gift.opened || was.opened,
-        photoToFollow: unwraps ? was.photoToFollow : gift.photoToFollow,
+        opened: unwraps(gift.number) ? was.opened : gift.opened || was.opened,
+        photoToFollow: unwraps(gift.number) ? was.photoToFollow : gift.photoToFollow,
         holder: was.holder,
         stealCount: was.stealCount,
         locked: was.locked,
@@ -974,6 +1071,7 @@ function restoreStep(board: Board, step: Step, at: string): Board {
     chain: before.chain,
     lastStolenFrom: before.lastStolenFrom,
     finalSwapFrozen: before.finalSwapFrozen,
+    finalSwapDone: before.finalSwapDone,
   };
   if (step.kind === "confirm") {
     restored = {
@@ -1087,7 +1185,9 @@ export function registeredGifts(history: readonly GameEvent[]): RegisteredGift[]
 export function openedGiftPhotos(history: readonly GameEvent[]): Map<number, string> {
   const photos = new Map<number, string>();
   for (const event of history) {
-    if (event.type === "PickConfirmed" && event.photoKey !== null) photos.set(event.giftNumber, event.photoKey);
+    if ((event.type === "PickConfirmed" || event.type === "UnclaimedGiftOpened") && event.photoKey !== null) {
+      photos.set(event.giftNumber, event.photoKey);
+    }
   }
   return photos;
 }
@@ -1113,11 +1213,36 @@ function isPlayer(board: Board, memberId: string): boolean {
   return (board.draw?.order.includes(memberId) ?? false) && !board.removedPlayers.includes(memberId);
 }
 
+/**
+ * Who is offered the final swap, in the order they act: the first x% (rounded up) of the players still in the game, by
+ * original draw position, last of them first. Worked out afresh each time, so players leaving changes it.
+ */
+export function finalSwapOrder(board: Board): string[] {
+  const players = (board.draw?.order ?? []).filter((id) => !board.removedPlayers.includes(id));
+  return players.slice(0, Math.ceil((players.length * board.rules.finalSwapPercent) / 100)).reverse();
+}
+
+/** Whose final swap it is now, or null: before the regular turns are over, once everyone has had theirs, or at the end. */
+export function finalSwapTurn(board: Board): string | null {
+  if (!board.regularTurnsOver || board.ended) return null;
+  return finalSwapOrder(board).find((id) => !board.finalSwapDone.includes(id)) ?? null;
+}
+
+/** Why the player whose final swap it is may not take this gift, which someone else holds; null when they may. */
+export function finalSwapBlock(board: Board, gift: BoardGift): "no-gift-to-swap" | "gift-locked" | "own-gift-locked" | null {
+  const swapper = finalSwapTurn(board);
+  const own = board.gifts.find((g) => g.holder === swapper);
+  if (!own) return "no-gift-to-swap";
+  if (gift.locked) return "gift-locked";
+  if (own.locked) return "own-gift-locked";
+  return null;
+}
+
 /** Whether the actor may issue this kind of command against this board. */
 export function checkPermission(actor: Actor, type: CommandType, board: Board): "not-permitted" | "self-oversight" | null {
   const rule = PERMISSIONS[type];
   if (!rule.roles[actor.role]) return "not-permitted";
-  if (rule.oversight && board.turnHolder === actor.memberId) return "self-oversight";
+  if (rule.oversight && (board.turnHolder ?? finalSwapTurn(board)) === actor.memberId) return "self-oversight";
   return null;
 }
 
@@ -1128,6 +1253,8 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
   if (denied) return { ok: false, reason: denied };
 
   if (version !== board.version) return { ok: false, reason: "stale-version", board };
+  // An ended game is a record. Only a photo's description may still be added or corrected.
+  if (board.ended && command.type !== "SetGiftAltText") return { ok: false, reason: "game-ended" };
 
   const at = now.toISOString();
   switch (command.type) {
@@ -1366,6 +1493,43 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       // the gift, so the board after it says who is next.
       events.push(nextTurn(deriveBoard([...history, ...events]), at));
       return { ok: true, events };
+    }
+    case "FinalSwap": {
+      if (finalSwapTurn(board) !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      const own = board.gifts.find((g) => g.holder === actor.memberId);
+      if (!own) return { ok: false, reason: "no-gift-to-swap" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
+      if (gift.holder === null) return { ok: false, reason: "gift-unowned" };
+      if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
+      const blocked = finalSwapBlock(board, gift);
+      if (blocked) return { ok: false, reason: blocked };
+      return {
+        ok: true,
+        events: [{ type: "FinalSwapMade", memberId: actor.memberId, withMemberId: gift.holder, giftNumber: gift.number, ownGiftNumber: own.number, at }],
+      };
+    }
+    case "PassFinalSwap": {
+      if (finalSwapTurn(board) !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      return { ok: true, events: [{ type: "FinalSwapPassed", memberId: actor.memberId, at }] };
+    }
+    case "OpenUnclaimedGift": {
+      if (!board.regularTurnsOver) return { ok: false, reason: "turns-not-over" };
+      const gift = board.gifts.find((g) => g.number === command.giftNumber);
+      if (!gift) return { ok: false, reason: "unknown-gift" };
+      if (gift.holder !== null) return { ok: false, reason: "gift-not-free" };
+      // One already open but still without its photo can be photographed here.
+      if (gift.opened && !gift.photoToFollow) return { ok: false, reason: "gift-already-opened" };
+      if (command.photoKey.trim() === "") return { ok: false, reason: "photo-required" };
+      return { ok: true, events: [{ type: "UnclaimedGiftOpened", giftNumber: gift.number, openedBy: actor.memberId, photoKey: command.photoKey, at }] };
+    }
+    case "EndGame": {
+      // Final swaps are optional, so any still to come do not hold the end back. With fewer gifts than players the turns
+      // never run out by themselves, so a game with nothing left to open or take may be ended too.
+      const nothingLeft = board.draw !== null && !board.pendingPick && board.gifts.every((g) => g.holder !== null);
+      if (!board.regularTurnsOver && !nothingLeft) return { ok: false, reason: "turns-not-over" };
+      return { ok: true, events: [{ type: "GameEnded", at }] };
     }
   }
 }
