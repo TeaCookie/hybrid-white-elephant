@@ -1,0 +1,5 @@
+**Email**
+- Sender is a verified domain. Every email carries "stop all emails for this game" and "remove me and delete my email now" links. The host confirms permission to invite via a checkbox.
+- All email types are implemented, with per-type flags. Enabled in v1: invite with dashboard link, new-device sign-in codes, "it's your turn", and the next-working-morning reminder. Implemented but off: "your gift was stolen", "photo needed" (to helpers and host), undo correction, and game ended. A daily send budget prioritizes sign-in codes, then "your turn", then everything else, so that a flipped-on flag can never block a login. The host sees a count of emails sent today.
+- Deferred: a three-hour re-nudge for pending photos, email threading, an invite drip queue (not needed at about 15 players).
+- The reminder, the purge and a sweep of overdue turns ride on a single daily scheduled job. On the free plan its exact run time can vary within an hour, so nothing may depend on minute-level precision.
