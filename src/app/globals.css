@@ -148,3 +148,18 @@ body > main:not([class]){padding:2rem 1rem}
 
 /* seed */
 .we-seed{font-family:var(--font-display);font-weight:700;font-size:24px;letter-spacing:0.01em;font-variant-numeric:tabular-nums;color:var(--b700)}
+
+/* the draw screen: two counts side by side, the seed, what becomes permanent, and the action at the foot */
+.we-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+/* the seed as a read-only field; 44px tall so it is easy to tap and select */
+.we-seed-field{border:0;padding:0;margin:0;background:transparent;width:100%;min-height:var(--tap)}
+.we-facts{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.we-facts li{display:flex;gap:8px;align-items:flex-start}
+.we-facts svg{margin-top:2px;color:var(--b700)}
+.we-foot-action{margin-top:auto}
+/* "are you sure?": a raised card with the safe answer and the action side by side */
+.we-confirm{box-shadow:var(--shadow-2)}
+.we-confirm-actions{display:flex;gap:10px}
+.we-confirm-actions .we-btn{flex:1}
+.we-confirm-actions .we-btn-primary{flex:1.4;width:auto;min-height:48px;font-size:17px}
+.we-page-title{font-size:40px;color:var(--b900)}

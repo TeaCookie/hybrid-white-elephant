@@ -37,7 +37,8 @@ Playwright drives a real browser against the real app at the two phone widths we
 `tests/e2e/serve.ts` builds and starts the app with a throwaway migrated database and the fake email and photo
 adapters (`E2E_FAKE_ADAPTERS=1`, refused on Vercel), then drops the database when the run ends. Find controls by
 role and accessible name (`getByRole`), and use the helpers in `tests/e2e/checks.ts` for the no-sideways-scroll,
-44px tap-target and visible-keyboard-focus rules. "Status never shown by colour alone" has no automatic check: each
+44px tap-target and visible-keyboard-focus rules. `seedGame` in `tests/e2e/seed.ts` gives a test a signed-in host
+with a game, players and gifts. "Status never shown by colour alone" has no automatic check: each
 screen test should assert the status text or icon by role and name, and reviewers check it by eye.
 
 ```bash

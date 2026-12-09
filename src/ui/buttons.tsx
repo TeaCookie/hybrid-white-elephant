@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { useId, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useId, type ComponentProps, type ReactNode } from "react";
 
 export type ButtonVariant = "primary" | "secondary";
 
@@ -12,7 +12,7 @@ export function Button({
   variant = "secondary",
   type = "button",
   ...rest
-}: { variant?: ButtonVariant } & ButtonHTMLAttributes<HTMLButtonElement>) {
+}: { variant?: ButtonVariant } & ComponentProps<"button">) {
   return <button type={type} className={classFor(variant)} {...rest} />;
 }
 

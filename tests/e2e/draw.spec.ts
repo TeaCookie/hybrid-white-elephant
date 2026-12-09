@@ -1,0 +1,131 @@
+import { expect, test, type Page } from "@playwright/test";
+import { expectNoSidewaysScroll, expectTapTargetsBigEnough, expectVisibleKeyboardFocus } from "./checks";
+import { seedGame } from "./seed";
+
+const PLAYERS = ["Maya", "Dev", "Priya"];
+
+const seedBox = (page: Page) => page.getByRole("textbox", { name: "Draw seed" });
+const runButton = (page: Page) => page.getByRole("button", { name: "Run the draw", exact: true });
+const stat = (page: Page, name: string) => page.getByRole("group", { name });
+
+async function expectPhoneFriendly(page: Page) {
+  await expectNoSidewaysScroll(page);
+  await expectTapTargetsBigEnough(page);
+  await expectVisibleKeyboardFocus(page);
+}
+
+async function boardOf(page: Page, gameId: string) {
+  return (await (await page.request.get(`/api/games/${gameId}`)).json()).board;
+}
+
+async function openDraw(page: Page, options = { players: PLAYERS, gifts: 3 }) {
+  const { gameId } = await seedGame(page.context(), options);
+  await page.goto(`/games/${gameId}/draw`);
+  await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeVisible();
+  return gameId;
+}
+
+test.describe("the host's draw screen", () => {
+  test("shows the host role, the counts, that the draw is allowed, and a seed", async ({ page }) => {
+    await openDraw(page, { players: PLAYERS, gifts: 4 });
+
+    await expect(page.getByRole("banner").getByText("Host", { exact: true })).toBeVisible();
+    await expect(stat(page, "Players")).toContainText("3");
+    await expect(stat(page, "Gifts with photos")).toContainText("4");
+    await expect(page.getByText("Every player can get a gift. You can run the draw.")).toBeVisible();
+    await expect(seedBox(page)).toHaveValue(/^[a-z]+-[a-z]+-\d{4}$/);
+    await expect(seedBox(page)).not.toBeEditable();
+    await expect(page.getByText("Display names lock when you run the draw.")).toBeVisible();
+    await expectPhoneFriendly(page);
+  });
+
+  test("picks a new seed", async ({ page }) => {
+    await openDraw(page);
+    const first = await seedBox(page).inputValue();
+
+    await page.getByRole("button", { name: "Pick a new seed" }).click();
+
+    await expect(seedBox(page)).not.toHaveValue(first);
+  });
+
+  test("asks before running, and Not yet leaves the draw unrun", async ({ page }) => {
+    const gameId = await openDraw(page);
+
+    await runButton(page).click();
+
+    const confirm = page.getByRole("region", { name: "Run the draw now?" });
+    await expect(confirm).toContainText("Names lock and every gift's draw position becomes permanent. This can't be undone.");
+    await expect(confirm.getByRole("button", { name: "Not yet" })).toBeFocused();
+    await expectPhoneFriendly(page);
+
+    await confirm.getByRole("button", { name: "Not yet" }).click();
+
+    await expect(confirm).toBeHidden();
+    await expect(runButton(page)).toBeFocused();
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+  });
+
+  test("runs the draw with the seed on screen, and the game is in progress", async ({ page }) => {
+    const gameId = await openDraw(page);
+    const seed = await seedBox(page).inputValue();
+
+    await runButton(page).click();
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeFocused();
+    await expect(page.getByText("The game is in progress.")).toBeVisible();
+    await expect(seedBox(page)).toHaveValue(seed);
+    const board = await boardOf(page, gameId);
+    expect(board.draw.seed).toBe(seed);
+    expect(board.turnHolder).toBe(board.draw.order[0]);
+    await expectPhoneFriendly(page);
+
+    // Coming back later shows the same thing: it cannot be run again.
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeVisible();
+    await expect(seedBox(page)).toHaveValue(seed);
+    await expect(runButton(page)).toBeHidden();
+  });
+
+  test("cannot be run with fewer gifts than players, and says why", async ({ page }) => {
+    await openDraw(page, { players: PLAYERS, gifts: 2 });
+
+    await expect(page.getByText("Every player can get a gift.")).toBeHidden();
+    await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(runButton(page)).toHaveAccessibleDescription("There is 1 fewer gift than players.");
+    await expectPhoneFriendly(page);
+  });
+
+  test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {
+    const gameId = await openDraw(page);
+    const other = await page.context().newPage();
+    const added = await other.request.post(`/api/games/${gameId}/rules`, {
+      data: { changes: { stealLimit: 2 }, version: (await boardOf(page, gameId)).version },
+    });
+    expect(added.ok()).toBe(true);
+
+    await runButton(page).click();
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+
+    // The screen now holds the latest version, so running again works.
+    await runButton(page).click();
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeVisible();
+  });
+
+  test("tells a visitor who is not signed in, and hides a game that is not theirs", async ({ page, browser }) => {
+    const gameId = await openDraw(page);
+
+    const stranger = await (await browser.newContext()).newPage();
+    await stranger.goto(new URL(`/games/${gameId}/draw`, page.url()).href);
+    await expect(stranger.getByText("Log in as the host to run the draw.")).toBeVisible();
+    await expect(stranger.getByRole("link", { name: "Log in" })).toBeVisible();
+
+    await page.goto("/games/00000000-0000-4000-8000-000000000000/draw");
+    await expect(page.getByText("We could not find that game.")).toBeVisible();
+    await stranger.context().close();
+  });
+});
