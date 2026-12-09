@@ -12,3 +12,7 @@
 38. As a host, I want to add a gift after the draw (logged), so that a late gift isn't lost.
 39. As a host, I want to reorder, add or remove players after the draw (logged), so that real-life changes are handled.
 40. As a player, I want my original draw position recorded permanently, so that final-swap eligibility is fair.
+
+## Accepted decision
+
+The accepted [Gift Registration Defines Game Participation decision](../decisions/2026-12-08-gift-registration-participation.md) supersedes story 34's wording about a host override and story 35's request for that override. The gift pool must contain at least one gift per participating player before the initial turn order is established; no short-pool override exists. A member becomes a player on their first registered gift. Additional gifts expand the pool but never add turns. Use the decision record for pre/post-shuffle joining and access rules.
