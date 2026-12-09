@@ -1,0 +1,9 @@
+**Identity, sessions and data protection**
+- Hosts have accounts: argon2id password hash, email verification, emailed password reset, login rate limiting and lockout, and account deletion. Three active games per host.
+- Players have no global accounts. A membership holds an encrypted email (authenticated encryption; key held only in the hosting environment), a separate keyed hash for lookup, display name, role, and draw position.
+- Invite link carries a random token stored only as a hash; opening it shows a Continue button that creates the session. The link stays valid for the game's life and claims the seat on the first device; every additional device requires an emailed six-digit code (valid 10 minutes, 5 attempts, rate-limited, with a response that never reveals who is in a game). The host can rotate a player's link. Sessions use secure, httpOnly cookies lasting the game.
+- Photos live in private storage and are served by short-lived signed URLs (about 15 minutes) to authenticated members of that game only. Wrapped-gift photos show to all players; who brought each gift is hidden from players until the reveal.
+- Photos are resized and compressed on the device before upload (about 1600 px, JPEG or WebP), including phone formats such as HEIC.
+- Emails never appear in application logs.
+- Purge 7 days after the game ends: photos, player emails and lookup hashes, tokens, sessions, display names, rule versions and the event log. The host keeps a stub (name, date). Host accounts persist until deleted.
+- A plain-language privacy notice, linked from every invite and the sign-in screen, states what is stored, how long, who can technically access it (the operator) with the operator's commitment not to read emails except to fix a problem, and the third-party services involved.
