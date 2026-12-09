@@ -27,7 +27,9 @@ describe("encrypting a member's email", () => {
 
   it("refuses to decrypt with the wrong key or a tampered value", () => {
     const sealed = encryptEmail(keys, "ada@example.com");
-    const tampered = sealed.slice(0, -2) + (sealed.endsWith("A") ? "B" : "A") + sealed.slice(-1);
+    const changedCharacter = sealed.at(-2)!;
+    const replacement = changedCharacter === "A" ? "B" : "A";
+    const tampered = sealed.slice(0, -2) + replacement + sealed.slice(-1);
 
     expect(() => decryptEmail(otherKeys, sealed)).toThrow();
     expect(() => decryptEmail(keys, tampered)).toThrow();
