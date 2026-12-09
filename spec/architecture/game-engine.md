@@ -1,0 +1,6 @@
+**Core module: game engine**
+- A pure module that decides everything about the game. It takes the game's event history, a command, the acting member and the current time, and returns the new events or a rejection. It holds no database, clock or network access; time is passed in.
+- All of these live in the engine: the turn state machine, steal counting and locking against the rules version in force, pick-pending and confirmation, the working-day clock (deadline, reminder due, push to end, double-miss flag), final-swap eligibility and execution, undo with its limits, off-boarding and removal effects, draw (seeded shuffle with original positions kept), and the permission table.
+- Board state is always derived from the append-only event log. The log is also the audit trail.
+- Every command carries the game's current version. A command based on a stale version is rejected with the latest state.
+- The auto-push and reminder logic is idempotent so that repeated or concurrent checks can't apply it twice.
