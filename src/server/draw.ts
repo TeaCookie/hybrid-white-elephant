@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import { decide, deriveBoard } from "@/engine";
+import { decide, deriveBoard, drawBlock, type Board } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
@@ -21,6 +21,42 @@ export async function displayNames(db: Reader, gameId: string): Promise<Map<stri
 /** The draw order with each player's position and name, for screens. Never carries an email address. */
 export function drawPositions(order: readonly string[], names: Map<string, string | null>): DrawPosition[] {
   return order.map((memberId, index) => ({ position: index + 1, memberId, displayName: names.get(memberId) ?? null }));
+}
+
+/**
+ * The members the draw would include now: those who play, have taken their seat and chosen a display name. A player
+ * the host has removed keeps their seat but does not play.
+ */
+async function drawPlayers(db: Reader, gameId: string, { removedPlayers }: Board): Promise<string[]> {
+  const seats = await db
+    .select({ id: members.id })
+    .from(members)
+    .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt), isNotNull(members.displayName)));
+  return seats.map((seat) => seat.id).filter((id) => !removedPlayers.includes(id));
+}
+
+/**
+ * What the host's draw screen shows: how many players and gifts there are, why the draw is blocked if it is (the same
+ * answer `runDraw` would give), the version to draw from, and the seed once it has run (when `players` is the number
+ * who were drawn).
+ */
+export async function getDrawStatus(deps: Deps, hostId: string, gameId: string): Promise<Response> {
+  if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
+  const [game] = await deps.db
+    .select({ id: games.id })
+    .from(games)
+    .where(and(eq(games.id, gameId), eq(games.hostId, hostId), isNull(games.endedAt)));
+  if (!game) return json({ error: "not-found" }, 404);
+
+  const board = deriveBoard(await loadHistory(deps.db, gameId));
+  const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board)).length;
+  const blocked = board.draw ? null : drawBlock(board, players);
+
+  return json(
+    { version: board.version, players, gifts: board.gifts.length, blocked, seed: board.draw?.seed ?? null },
+    200,
+    { "cache-control": "no-store" },
+  );
 }
 
 /**
@@ -51,17 +87,11 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
     if (!game) return { kind: "not-found" } as const;
 
     const history = await loadHistory(tx, gameId);
-    const seats = await tx
-      .select({ id: members.id })
-      .from(members)
-      .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt), isNotNull(members.displayName)));
-    // A player the host has removed keeps their seat but does not play.
-    const { removedPlayers } = deriveBoard(history);
-    const players = seats.filter((seat) => !removedPlayers.includes(seat.id));
+    const players = await drawPlayers(tx, gameId, deriveBoard(history));
 
     const decision = decide({
       history,
-      command: { type: "RunDraw", seed, players: players.map((p) => p.id), overrideShortGifts },
+      command: { type: "RunDraw", seed, players, overrideShortGifts },
       version,
       actor: { memberId: hostId, role: "host" },
       now: deps.now(),

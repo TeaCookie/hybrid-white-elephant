@@ -22,6 +22,11 @@ export function PageShell({ role, children, footer }: { role?: ReactNode; childr
   );
 }
 
-export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <section className={className ? `we-card ${className}` : "we-card"}>{children}</section>;
+/** A surface. Give it `labelledBy` (a heading's id) to make it a named region. */
+export function Card({ children, className, labelledBy }: { children: ReactNode; className?: string; labelledBy?: string }) {
+  return (
+    <section className={className ? `we-card ${className}` : "we-card"} aria-labelledby={labelledBy}>
+      {children}
+    </section>
+  );
 }

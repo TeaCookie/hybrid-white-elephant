@@ -9,7 +9,7 @@ import { jpeg } from "../../tests/photo-fixtures";
 import { registerGift } from "./gifts";
 import { MEMBER_COOKIE, renameMember, setDisplayName } from "./members";
 import { hashToken } from "./passwords";
-import { runDraw } from "./draw";
+import { getDrawStatus, runDraw } from "./draw";
 
 const START = new Date("2026-12-08T09:00:00Z");
 const { deps, photos, close } = createTestDeps(START);
@@ -239,6 +239,56 @@ describe("running the draw", () => {
     await deps.db.update(games).set({ endedAt: new Date() }).where(eq(games.id, gameId));
 
     expect((await draw({ seed: "s" })).status).toBe(404);
+  });
+});
+
+describe("what the host sees before running the draw", () => {
+  const status = async (game = gameId, host = hostId) => getDrawStatus(deps, host, game);
+
+  it("counts the players the draw would include and the gifts, with the version to draw from", async () => {
+    await registerGifts(3);
+
+    const response = await status();
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    // Ada, Bob and Hana. Cy does not play, and Dee has no name yet.
+    expect(await response.json()).toEqual({
+      version: await boardVersion(),
+      players: 3,
+      gifts: 3,
+      blocked: null,
+      seed: null,
+    });
+  });
+
+  it("says why the draw is blocked when there are fewer gifts than players", async () => {
+    await registerGifts(2);
+
+    expect(await (await status()).json()).toMatchObject({ players: 3, gifts: 2, blocked: "fewer-gifts-than-players" });
+  });
+
+  it("says why the draw is blocked when nobody can be drawn", async () => {
+    await deps.db.update(members).set({ plays: false }).where(eq(members.gameId, gameId));
+
+    expect(await (await status()).json()).toMatchObject({ players: 0, blocked: "no-players" });
+  });
+
+  it("gives the seed once the draw has run", async () => {
+    await registerGifts(3);
+    expect((await draw({ seed: "sleigh-bells" })).status).toBe(200);
+
+    expect(await (await status()).json()).toMatchObject({ seed: "sleigh-bells", players: 3, blocked: null });
+  });
+
+  it("looks missing for another host, an unknown or bad id, and an ended game", async () => {
+    const other = await insertHost("other@example.com");
+
+    expect((await status(gameId, other.hostId)).status).toBe(404);
+    expect((await status("00000000-0000-4000-8000-000000000000")).status).toBe(404);
+    expect((await status("not-a-uuid")).status).toBe(404);
+    await deps.db.update(games).set({ endedAt: new Date() }).where(eq(games.id, gameId));
+    expect((await status()).status).toBe(404);
   });
 });
 
