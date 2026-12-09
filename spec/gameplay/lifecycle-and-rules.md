@@ -8,3 +8,7 @@
 - Final swap: eligible players are the first ceil(x%) by original draw position among current members, acting in reverse draw order. Optional per player. A direct one-for-one exchange with the holder of an unlocked gift; no effect on steal counts or locks. x of zero disables it.
 - Removal: a player's own off-boarding chooses keep or withdraw for the gift they brought and deletes their email immediately. A host removal lets the host choose (default keep); the email is deleted at the normal purge. A withdrawn held gift gives its holder an extra turn immediately after the current turn completes, never interrupting a pending pick. A removed player's held gift becomes opened and unowned. Eligibility and order are recomputed from remaining members.
 - End: the host ends the game, which triggers the on-screen reveal (who brought what, plus unclaimed gifts). No PDF in v1.
+
+## Accepted decision: participation and turn order
+
+See [Gift Registration Defines Game Participation](../decisions/2026-12-08-gift-registration-participation.md). This decision supersedes the original short-gift host override wording: the initial turn order cannot be established unless gifts are at least equal to participating players, with no override. Participation is derived from registered gifts; one participant receives one turn-sequence entry regardless of gift count. Late first-time contributors join at the end of the remaining queue. The decision's joining/access rules apply alongside the existing departure semantics described above.
