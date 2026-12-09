@@ -1,0 +1,3 @@
+**Product shape and stack**
+- Mobile-first web app, installable later as a PWA. Server-rendered TypeScript web framework on Vercel's free plan, hosted Postgres on Neon's free plan with a type-safe query layer, private object storage for photos (Cloudflare R2 or Vercel Blob), and an email API provider (Resend) sending from a verified domain the owner will purchase. All on free tiers for v1; the owner will upgrade when the app is announced.
+- Target: v1 complete by December 8, 2026, for a first game of about 15 players. Gift collection and photographing around December 4 to 5, invites around December 3 to 5, with a dry run beforehand.
