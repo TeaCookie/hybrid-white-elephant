@@ -75,3 +75,18 @@ Trade-offs: first-gift registration becomes a meaningful state transition; serve
 ## Core rule
 
 **Registering a first gift makes someone a player. Players can contribute multiple gifts, but receive only one turn. Participation grants access to the game state, and the established turn order is not rearranged when someone joins late.**
+
+
+## Where this decision is applied
+
+Use this decision record as the source of truth when implementing or reviewing the following areas. The linked documents retain the relevant original requirements and point back here for the accepted interpretation.
+
+| Concern | Domain document | Apply this decision to |
+|---|---|---|
+| Gift contribution and participant creation | [Gift registration stories](../user-stories/gift-registration.md) | First-gift transition, multiple gifts, gift-pool minimum, shuffle eligibility. |
+| Lifecycle and turn queue | [Lifecycle and rules](../gameplay/lifecycle-and-rules.md) | Pre-shuffle inclusion, late-join append behavior, one queue entry per player. |
+| Membership and permissions | [Roles and permissions](../architecture/roles-and-permissions.md) | Distinguish membership/role from player participation. |
+| Game-state visibility | [Dashboard requirements](../product/dashboard.md) | Participant-only view and server-side authorization on every state endpoint. |
+| Departure and removal | [Leaving stories](../user-stories/leaving-the-game.md) | Preserve existing departure behavior; this decision changes entry into participation, not off-boarding. |
+
+When one of these documents appears to conflict with this decision, follow this decision for the topics it explicitly covers. Do not treat it as changing unrelated game rules or existing departure semantics.
