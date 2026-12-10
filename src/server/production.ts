@@ -37,6 +37,7 @@ function productionEmailKeys(): EmailKeys {
 /**
  * Browser tests run the real app with E2E_FAKE_ADAPTERS=1, which swaps email and photo storage for the
  * in-memory fakes so nothing leaves the machine. It is refused on Vercel so it can never reach a deployment.
+ * E2E_EMAIL_OUTBOX names a file the fake email also writes to, so the tests can follow emailed links.
  */
 function useFakeAdapters(): boolean {
   if (process.env.E2E_FAKE_ADAPTERS !== "1") return false;
@@ -56,7 +57,7 @@ export function productionDeps(): Deps {
   const fakes = useFakeAdapters();
   cached = {
     db,
-    email: fakes ? new FakeEmailSender() : { send: (message) => productionEmail().send(message) },
+    email: fakes ? new FakeEmailSender({ outboxFile: process.env.E2E_EMAIL_OUTBOX || undefined }) : { send: (message) => productionEmail().send(message) },
     photos: fakes ? new FakePhotoStorage() : new PostgresPhotoStorage(db),
     now: () => new Date(),
     get baseUrl() {

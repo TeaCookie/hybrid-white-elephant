@@ -1,5 +1,8 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FakeEmailSender } from "./fake-email";
+import { FakeEmailSender, readOutbox } from "./fake-email";
 import { FakePhotoStorage } from "./fake-photo-storage";
 
 describe("FakeEmailSender", () => {
@@ -10,6 +13,17 @@ describe("FakeEmailSender", () => {
     await email.send({ to: "b@example.com", subject: "Two", text: "second" });
 
     expect(email.sent.map((m) => m.to)).toEqual(["a@example.com", "b@example.com"]);
+  });
+
+  it("also appends each message to an outbox file when given one, so another process can read it", async () => {
+    const outbox = join(mkdtempSync(join(tmpdir(), "hwe-outbox-")), "outbox.jsonl");
+    const email = new FakeEmailSender({ outboxFile: outbox });
+
+    await email.send({ to: "a@example.com", subject: "One", text: "first" });
+    await email.send({ to: "b@example.com", subject: "Two", text: "second\nline" });
+
+    expect(readOutbox(outbox).map((m) => m.to)).toEqual(["a@example.com", "b@example.com"]);
+    expect(readOutbox(outbox)[1]?.text).toBe("second\nline");
   });
 
   it("can be cleared between tests", async () => {
