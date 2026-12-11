@@ -197,3 +197,8 @@ body > main:not([class]){padding:2rem 1rem}
 /* quiet links under a form, such as "Already a host? Log in": no border, but still 44px tall to tap */
 .we-btn-quiet{border-color:transparent;background:transparent;box-shadow:none;justify-content:flex-start;padding:0 4px}
 .we-links{display:flex;flex-direction:column;gap:4px}
+
+/* the signed-in host's line under the top bar: who is logged in, and a small Log out button that still meets 44px */
+.we-account{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.we-account-who{min-width:0;overflow-wrap:anywhere}
+.we-account-out{flex:none;padding:0 14px;font-size:14px}

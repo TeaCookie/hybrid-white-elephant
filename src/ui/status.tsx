@@ -38,10 +38,21 @@ export function SentBanner({ children }: { children: ReactNode }) {
  * Something went wrong, said in plain words: a short title and what to do. It is an alert, so a screen reader reads it as
  * soon as it appears. Give it an `id` so the fields it is about can point at it (aria-describedby).
  */
-export function WarnBanner({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+export function WarnBanner({
+  id,
+  title,
+  icon = <WarningIcon />,
+  children,
+}: {
+  id?: string;
+  title: string;
+  /** A different picture for the trouble, such as a lock when something is paused. */
+  icon?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <div id={id} className="we-banner we-banner-warn" role="alert">
-      <WarningIcon />
+      {icon}
       <div className="we-banner-text">
         <strong>{title}</strong>
         <span>{children}</span>

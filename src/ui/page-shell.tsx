@@ -9,12 +9,26 @@ export function RoleChip({ children, view = false }: { children: ReactNode; view
  * The frame every screen sits in: top bar (brand and an optional role chip), the main content, and an optional
  * foot (the theme picker goes there). One centred column at every width.
  */
-export function PageShell({ role, children, footer }: { role?: ReactNode; children: ReactNode; footer?: ReactNode }) {
+export function PageShell({
+  role,
+  account,
+  children,
+  footer,
+}: {
+  role?: ReactNode;
+  /** Under the top bar on a signed-in host's screens: who is logged in and the way to log out. */
+  account?: ReactNode;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
   return (
     <div className="we-shell">
-      <header className="we-bar">
-        <p className="we-brand">White elephant</p>
-        {role}
+      <header className="we-stack" style={{ gap: 10 }}>
+        <div className="we-bar">
+          <p className="we-brand">White elephant</p>
+          {role}
+        </div>
+        {account}
       </header>
       <main className="we-shell-main">{children}</main>
       {footer ? <footer className="we-shell-foot">{footer}</footer> : null}

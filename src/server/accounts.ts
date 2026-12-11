@@ -82,7 +82,11 @@ async function consumeToken(deps: Deps, token: string, kind: "verify-email" | "r
 /** The signed-in host for a request, or null when there is no valid session. */
 export async function currentHost(deps: Deps, request: Request): Promise<{ id: string; email: string } | null> {
   const token = readSessionToken(request);
-  if (!token) return null;
+  return token ? hostForSessionToken(deps, token) : null;
+}
+
+/** The host a session cookie's value belongs to, or null when the session is unknown or expired. */
+export async function hostForSessionToken(deps: Deps, token: string): Promise<{ id: string; email: string } | null> {
   const [row] = await deps.db
     .select({ id: hosts.id, email: hosts.email })
     .from(hostSessions)
