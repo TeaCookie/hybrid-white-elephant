@@ -4,9 +4,28 @@ import { expect, type BrowserContext } from "@playwright/test";
 import { createDb } from "../../src/db/client";
 import { hostSessions, hosts, members } from "../../src/db/schema";
 import { SESSION_COOKIE } from "../../src/server/accounts";
-import { hashToken } from "../../src/server/passwords";
+import { hashPassword, hashToken } from "../../src/server/passwords";
 import { jpeg } from "../photo-fixtures";
 import { databaseUrlFile } from "./database-url";
+
+/**
+ * A host account with a known password, written straight to the database (signing up for real would need the emailed
+ * link). `verified: false` leaves the email unverified. Answers the email address it made.
+ */
+export async function seedHost(options: { password: string; verified?: boolean }): Promise<string> {
+  const email = `host-${randomBytes(6).toString("hex")}@example.com`;
+  const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
+  try {
+    await db.insert(hosts).values({
+      email,
+      passwordHash: await hashPassword(options.password),
+      emailVerifiedAt: options.verified === false ? null : new Date(),
+    });
+    return email;
+  } finally {
+    await close();
+  }
+}
 
 /** A player takes a seat and chooses a name. */
 async function joinGame(gameId: string, name: string): Promise<string> {

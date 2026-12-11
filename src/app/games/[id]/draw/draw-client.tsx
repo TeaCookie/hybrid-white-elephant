@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { newSeed } from "@/client/draw-seed";
 import { BlockedButton, Button, LinkButton } from "@/ui/buttons";
+import { HostAccount } from "@/ui/host-account";
 import { LockIcon, RefreshIcon } from "@/ui/icons";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
 import { OkBanner, Stat } from "@/ui/status";
@@ -133,7 +134,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
   const drawn = status.seed !== null;
 
   return (
-    <PageShell role={<RoleChip>Host</RoleChip>}>
+    <PageShell role={<RoleChip>Host</RoleChip>} account={<HostAccount />}>
       <div className="we-stack" style={{ gap: 10 }}>
         {drawn ? (
           <h1 key="drawn" ref={tried ? focusOnArrival : undefined} tabIndex={-1} className="we-display we-page-title">

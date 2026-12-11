@@ -1,8 +1,12 @@
+import { redirect } from "next/navigation";
+import { signedInHost } from "@/server/page-session";
 import { LinkButton } from "@/ui/buttons";
 import { Card, PageShell } from "@/ui/page-shell";
 import { ThemePicker } from "@/ui/theme-picker";
 
-export default function Home() {
+/** Signed-out visitors see what the app is. A signed-in host goes straight to their games. */
+export default async function Home() {
+  if (await signedInHost()) redirect("/games");
   return (
     <PageShell
       footer={
