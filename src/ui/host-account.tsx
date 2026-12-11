@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { Button } from "./buttons";
 import { WarnBanner } from "./status";
 
 /** Where a host goes after logging out. The login screen reads `logged-out` and says so. */
@@ -48,9 +49,9 @@ export function HostAccount({ email: known }: { email?: string }) {
     <>
       <div className="we-account">
         <span className="we-small we-muted we-account-who">{email ? `Logged in as ${email}` : null}</span>
-        <button type="button" className="we-btn we-account-out" onClick={logOut} aria-disabled={leaving}>
+        <Button className="we-account-out" onClick={logOut} aria-disabled={leaving}>
           {leaving ? "Logging out…" : "Log out"}
-        </button>
+        </Button>
       </div>
       {failed ? (
         <WarnBanner title="You're still logged in">

@@ -134,7 +134,7 @@ test.describe("locked out after too many attempts", () => {
     await expect(alert(page)).toContainText("Logging in is paused for 15 minutes");
     await expect(alert(page)).toContainText(/Try again at \d{1,2}:\d{2}/);
     await expect(logInButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(logInButton(page)).toHaveAccessibleDescription("Log in is paused. The reason is in the message above.");
+    await expect(logInButton(page)).toHaveAccessibleDescription("Logging in is paused. The reason is in the message above.");
     await expect(page.getByRole("link", { name: "Reset your password" })).toHaveAttribute("href", "/forgot-password");
     await expectPhoneFriendly(page);
   });
@@ -168,6 +168,30 @@ test.describe("locked out after too many attempts", () => {
 
     await expect(alert(page)).toContainText("Too many attempts");
     await expect(page).toHaveURL(/\/login$/);
+  });
+});
+
+test.describe("locked out, other cases", () => {
+  test("the pause is for that account only: another email can still log in", async ({ page }) => {
+    const locked = await seedHost({ password: PASSWORD });
+    const other = await seedHost({ password: PASSWORD });
+    await lockOut(page, locked);
+    await logIn(page, locked, "not the password");
+    await expect(alert(page)).toContainText("Too many attempts");
+
+    await emailBox(page).fill(other);
+    await passwordBox(page).fill(PASSWORD);
+    await logInButton(page).click();
+
+    await expectOnGames(page, other);
+  });
+
+  test("without a time from the server, says to try again later", async ({ page }) => {
+    await page.route("**/api/auth/login", (route) => route.fulfill({ status: 429, json: { error: "too-many-attempts" } }));
+
+    await logIn(page, "someone@example.com");
+
+    await expect(alert(page)).toContainText("Logging in is paused for a while. Try again later");
   });
 });
 

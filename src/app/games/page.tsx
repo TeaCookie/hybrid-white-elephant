@@ -8,7 +8,8 @@ import { PageShell, RoleChip } from "@/ui/page-shell";
 
 export const metadata: Metadata = { title: "Your games · Hybrid White Elephant", robots: { index: false } };
 
-type ListedGame = { id: string; name: string; active: boolean };
+/** The part of GET /api/games this page shows. */
+type ListedGame = { id: string; name: string };
 
 /**
  * Where a signed-in host lands. For now it lists each game by name; the full games list (state, opening a game, the

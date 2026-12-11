@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { hostForSessionToken, SESSION_COOKIE } from "./accounts";
+import { hostForSessionToken, SESSION_COOKIE, type SignedInHost } from "./accounts";
 import { describeError } from "./handlers";
 import { productionDeps } from "./production";
 
@@ -8,7 +8,7 @@ import { productionDeps } from "./production";
  * When the session cannot be checked (the database is unreachable, say) the answer is also null, so a page that only
  * uses this to choose where to send someone still renders.
  */
-export async function signedInHost(): Promise<{ id: string; email: string } | null> {
+export async function signedInHost(): Promise<SignedInHost | null> {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return null;
   try {

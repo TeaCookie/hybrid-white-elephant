@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Button } from "@/ui/buttons";
+import { BlockedButton, Button, LinkButton } from "@/ui/buttons";
 import { LockIcon } from "@/ui/icons";
 import { PageShell } from "@/ui/page-shell";
 import { Present } from "@/ui/present";
@@ -30,18 +30,16 @@ const MESSAGES: Record<Problem, { title: string; text: string }> = {
 };
 
 const MESSAGE_ID = "login-msg";
-const LOCKED_HINT_ID = "login-hint";
 const RESET_PATH = "/forgot-password";
-/** Used when a lockout answer comes without a usable Retry-After header: the server's lock lasts 15 minutes. */
-const DEFAULT_LOCK_SECONDS = 15 * 60;
 
-function lockedUntil(response: Response): Date {
+/** When the server says the pause ends (its Retry-After header, in seconds), or null when it did not say. */
+function lockedUntil(response: Response): Date | null {
   const seconds = Number(response.headers.get("retry-after"));
-  const wait = Number.isFinite(seconds) && seconds > 0 ? seconds : DEFAULT_LOCK_SECONDS;
-  return new Date(Date.now() + wait * 1000);
+  return Number.isFinite(seconds) && seconds > 0 ? new Date(Date.now() + seconds * 1000) : null;
 }
 
-function lockMessage(until: Date, now: Date): string {
+function lockMessage(until: Date | null, now: Date): string {
+  if (!until) return "Logging in is paused for a while. Try again later, or reset your password to log in now.";
   const minutes = Math.max(1, Math.ceil((until.getTime() - now.getTime()) / 60_000));
   const time = until.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return `Logging in is paused for ${minutes === 1 ? "1 minute" : `${minutes} minutes`}. Try again at ${time}, or reset your password to log in now.`;
@@ -55,8 +53,12 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
-  /** When the server has paused logging in for this account: when it ends, and when we were told. */
-  const [locked, setLocked] = useState<{ until: Date; at: Date } | null>(null);
+  /**
+   * When the server has paused logging in for an account: which address, when the pause ends (if it said), and when we
+   * were told. The pause is the server's, per account, so it only holds while that address is in the box.
+   */
+  const [lock, setLock] = useState<{ email: string; until: Date | null; at: Date } | null>(null);
+  const locked = lock && lock.email === email.trim().toLowerCase() ? lock : null;
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -75,10 +77,10 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
 
   // The pause ends by itself: the form works again once the server's lock is over.
   useEffect(() => {
-    if (!locked) return;
-    const timer = setTimeout(() => setLocked(null), Math.max(0, locked.until.getTime() - Date.now()));
+    if (!lock?.until) return;
+    const timer = setTimeout(() => setLock(null), Math.max(0, lock.until.getTime() - Date.now()));
     return () => clearTimeout(timer);
-  }, [locked]);
+  }, [lock]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -100,7 +102,7 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
       }
       if (response.status === 429) {
         setPassword("");
-        return setLocked({ until: lockedUntil(response), at: new Date() });
+        return setLock({ email: email.trim().toLowerCase(), until: lockedUntil(response), at: new Date() });
       }
       const { error } = await response.json().catch(() => ({ error: null }));
       if (error === "invalid-credentials" || error === "email-not-verified") return setProblem(error);
@@ -175,16 +177,10 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
         </div>
         <div className="we-form-foot">
           {locked ? (
-            // Still a submit button, so it stays reachable and Enter does nothing more than a click: the form ignores
-            // both while paused. It points at the line that says why.
-            <>
-              <Button type="submit" variant="primary" className="we-btn-primary we-btn-disabled" aria-disabled="true" aria-describedby={LOCKED_HINT_ID}>
-                Log in
-              </Button>
-              <span id={LOCKED_HINT_ID} className="we-small we-muted" style={{ textAlign: "center" }}>
-                Log in is paused. The reason is in the message above.
-              </span>
-            </>
+            // A submit button, so pressing it does no more than Enter in a box: the form ignores both while paused.
+            <BlockedButton type="submit" why="Logging in is paused. The reason is in the message above.">
+              Log in
+            </BlockedButton>
           ) : (
             <Button type="submit" variant="primary" aria-disabled={sending || done}>
               {sending ? "Logging in…" : "Log in"}
@@ -193,9 +189,7 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
         </div>
       </form>
       {locked ? (
-        <Link className="we-btn" href={RESET_PATH}>
-          Reset your password
-        </Link>
+        <LinkButton href={RESET_PATH}>Reset your password</LinkButton>
       ) : null}
       <nav aria-label="Account help" className="we-links">
         {locked ? null : (
