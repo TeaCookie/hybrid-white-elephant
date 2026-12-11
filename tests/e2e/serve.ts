@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
 import { createThrowawayDatabase } from "../throwaway-db";
 import { databaseUrlFile } from "./database-url";
+import { outboxFile } from "./outbox";
 
 /**
  * Starts the real app for the browser tests: a throwaway migrated database, fake email and photo
@@ -17,11 +18,13 @@ const dev = process.env.E2E_DEV === "1";
 
 const database = await createThrowawayDatabase("hwe_e2e");
 writeFileSync(databaseUrlFile, database.url, { mode: 0o600 });
+rmSync(outboxFile, { force: true });
 
 const env = {
   ...process.env,
   DATABASE_URL: database.url,
   E2E_FAKE_ADAPTERS: "1",
+  E2E_EMAIL_OUTBOX: outboxFile,
   APP_URL: `http://localhost:${port}`,
   EMAIL_ENCRYPTION_KEY: randomBytes(32).toString("base64"),
   EMAIL_LOOKUP_KEY: randomBytes(32).toString("base64"),
@@ -50,6 +53,7 @@ async function stop(code: number) {
   stopping = true;
   server.kill("SIGTERM");
   rmSync(databaseUrlFile, { force: true });
+  rmSync(outboxFile, { force: true });
   await database.drop();
   process.exit(code);
 }

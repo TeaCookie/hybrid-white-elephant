@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { CheckIcon } from "./icons";
+import { CheckIcon, MailIcon, SpinnerIcon, WarningIcon } from "./icons";
 
 /** A big number with its name, such as how many players there are. Read out together, as one group. */
 export function Stat({ label, value }: { label: string; value: number }) {
@@ -19,6 +19,42 @@ export function OkBanner({ children }: { children: ReactNode }) {
   return (
     <div className="we-banner we-banner-ok" role="status" style={{ alignItems: "center" }}>
       <CheckIcon />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/** Good news that something was sent: an envelope icon and the words. */
+export function SentBanner({ children }: { children: ReactNode }) {
+  return (
+    <div className="we-banner we-banner-ok" role="status">
+      <MailIcon />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+/**
+ * Something went wrong, said in plain words: a short title and what to do. It is an alert, so a screen reader reads it as
+ * soon as it appears. Give it an `id` so the fields it is about can point at it (aria-describedby).
+ */
+export function WarnBanner({ id, title, children }: { id?: string; title: string; children: ReactNode }) {
+  return (
+    <div id={id} className="we-banner we-banner-warn" role="alert">
+      <WarningIcon />
+      <div className="we-banner-text">
+        <strong>{title}</strong>
+        <span>{children}</span>
+      </div>
+    </div>
+  );
+}
+
+/** Work in progress, such as checking a link. A spinning icon and the words. */
+export function Working({ children }: { children: ReactNode }) {
+  return (
+    <div className="we-card we-working" role="status">
+      <SpinnerIcon />
       <span>{children}</span>
     </div>
   );

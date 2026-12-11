@@ -59,3 +59,10 @@ function isNextDevOverlay(control: Locator) {
     return host.tagName.toLowerCase() === "nextjs-portal" || element.closest("nextjs-portal") !== null;
   });
 }
+
+/** The three phone checks every screen state gets: no sideways scroll, big enough tap targets, visible keyboard focus. */
+export async function expectPhoneFriendly(page: Page) {
+  await expectNoSidewaysScroll(page);
+  await expectTapTargetsBigEnough(page);
+  await expectVisibleKeyboardFocus(page);
+}

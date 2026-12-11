@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { expectNoSidewaysScroll, expectTapTargetsBigEnough, expectVisibleKeyboardFocus } from "./checks";
+import { expectPhoneFriendly } from "./checks";
 import { seedGame } from "./seed";
 
 const PLAYERS = ["Maya", "Dev", "Priya"];
@@ -7,12 +7,6 @@ const PLAYERS = ["Maya", "Dev", "Priya"];
 const seedBox = (page: Page) => page.getByRole("textbox", { name: "Draw seed" });
 const runButton = (page: Page) => page.getByRole("button", { name: "Run the draw", exact: true });
 const stat = (page: Page, name: string) => page.getByRole("group", { name });
-
-async function expectPhoneFriendly(page: Page) {
-  await expectNoSidewaysScroll(page);
-  await expectTapTargetsBigEnough(page);
-  await expectVisibleKeyboardFocus(page);
-}
 
 async function boardOf(page: Page, gameId: string) {
   return (await (await page.request.get(`/api/games/${gameId}`)).json()).board;

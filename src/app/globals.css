@@ -163,3 +163,37 @@ body > main:not([class]){padding:2rem 1rem}
 .we-confirm-actions .we-btn{flex:1}
 .we-confirm-actions .we-btn-primary{flex:1.4;width:auto;min-height:48px;font-size:17px}
 .we-page-title{font-size:40px;color:var(--b900)}
+
+/* the present's words: who the screen is for, the page title, and an optional line under it */
+.we-present-eyebrow{font-size:15px;font-weight:600}
+/* 40px, down to about 34px on a 320px phone so a word like "verified" never breaks in the narrow space left of the ribbon */
+.we-present-title{font-size:clamp(30px,10.5vw,40px)}
+/* the heading takes focus only from the page (tabindex -1, so it is never reached by Tab), to be read out after a change */
+.we-present-title:focus{outline:none}
+.we-present-line{margin:6px 0 0;font-size:15px;font-weight:500}
+
+/* a banner with a title over its explanation */
+.we-banner-text{display:flex;flex-direction:column;gap:4px}
+/* a long email address in a banner wraps rather than pushing the page sideways */
+.we-banner span{overflow-wrap:anywhere}
+.we-banner svg{margin-top:1px}
+
+/* something in progress */
+.we-working{display:flex;gap:12px;align-items:center}
+.we-spin{display:inline-flex;animation:we-spin 0.9s linear infinite}
+@keyframes we-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.we-spin{animation:none}}
+
+/* form fields: a label above a 48px input. Errors say what is wrong in words with an icon; colour never carries it alone. */
+.we-form{display:flex;flex-direction:column;gap:16px}
+.we-field{display:flex;flex-direction:column;gap:6px}
+.we-label{font-size:14px;font-weight:600}
+.we-input{width:100%;min-height:48px;padding:0 14px;border-radius:12px;border:1.5px solid var(--b700);background:var(--paper);color:var(--ink);font-family:var(--font-body);font-size:16px}
+.we-input::placeholder{color:var(--muted)}
+.we-input[aria-invalid="true"]{border-width:3px;border-color:var(--b900);padding:0 12.5px}
+.we-help{font-size:13px;line-height:1.35;color:var(--muted)}
+.we-form-foot{display:flex;flex-direction:column;gap:8px}
+
+/* quiet links under a form, such as "Already a host? Log in": no border, but still 44px tall to tap */
+.we-btn-quiet{border-color:transparent;background:transparent;box-shadow:none;justify-content:flex-start;padding:0 4px}
+.we-links{display:flex;flex-direction:column;gap:4px}

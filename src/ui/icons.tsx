@@ -39,3 +39,26 @@ export const LockIcon = () => (
     <path d="M8 11V8a4 4 0 0 1 8 0v3" />
   </Icon>
 );
+
+export const WarningIcon = () => (
+  <Icon size={22} stroke={2.4}>
+    <path d="M12 3l10 18H2L12 3z" />
+    <path d="M12 10v5M12 18.2v.1" />
+  </Icon>
+);
+
+export const MailIcon = () => (
+  <Icon size={22} stroke={2.4}>
+    <rect x="3" y="5" width="18" height="14" rx="2" />
+    <path d="M3.5 6.5L12 13l8.5-6.5" />
+  </Icon>
+);
+
+export const SpinnerIcon = () => (
+  <span className="we-spin" aria-hidden="true">
+    <Icon size={22} stroke={2.4}>
+      <circle cx="12" cy="12" r="9" opacity="0.3" />
+      <path d="M21 12a9 9 0 0 0-9-9" />
+    </Icon>
+  </span>
+);
