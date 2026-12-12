@@ -122,8 +122,6 @@ export async function createGame(deps: Deps, hostId: string, request: Request): 
       emailCiphertext: encryptEmail(deps.emailKeys, host.email),
       emailHash: emailLookupHash(deps.emailKeys, host.email),
       plays: false,
-      displayName: "Host",
-      displayNameKey: "host",
       claimedAt: deps.now(),
     });
     await tx.insert(gameEvents).values(
