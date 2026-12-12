@@ -1264,6 +1264,8 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
   if (board.ended && command.type !== "SetGiftAltText") return { ok: false, reason: "game-ended" };
 
   const at = now.toISOString();
+  // Host authorization stays account-scoped, while turn ownership and gifts belong to the host member seat.
+  const playerId = actor.role === "host" && actor.hostMemberId ? actor.hostMemberId : actor.memberId;
   switch (command.type) {
     case "CreateGame": {
       if (board.created) return { ok: false, reason: "already-created" };
@@ -1344,12 +1346,12 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       };
     }
     case "PickGift": {
-      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.turnHolder !== playerId) return { ok: false, reason: "not-your-turn" };
       if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
       const gift = board.gifts.find((g) => g.number === command.giftNumber);
       if (!gift) return { ok: false, reason: "unknown-gift" };
       if (gift.opened) return { ok: false, reason: "gift-already-opened" };
-      return { ok: true, events: [{ type: "GiftPicked", memberId: actor.memberId, giftNumber: command.giftNumber, at }] };
+      return { ok: true, events: [{ type: "GiftPicked", memberId: playerId, giftNumber: command.giftNumber, at }] };
     }
     case "StealGift": {
       if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
@@ -1358,13 +1360,13 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (!gift) return { ok: false, reason: "unknown-gift" };
       if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
       if (gift.holder === null) return { ok: false, reason: "gift-unowned" };
-      if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
+      if (gift.holder === playerId) return { ok: false, reason: "own-gift" };
       const blocked = stealBlock(board, gift);
       if (blocked) return { ok: false, reason: blocked };
       const locked = gift.stealCount + 1 >= board.rules.stealLimit;
       return {
         ok: true,
-        events: [{ type: "GiftStolen", memberId: actor.memberId, fromMemberId: gift.holder, giftNumber: gift.number, locked, at }],
+        events: [{ type: "GiftStolen", memberId: playerId, fromMemberId: gift.holder, giftNumber: gift.number, locked, at }],
       };
     }
     case "TakeFreeGift": {
@@ -1377,7 +1379,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       // The next turn starts here, as at a confirmation: the order resumes after whoever began this turn.
       return {
         ok: true,
-        events: [{ type: "FreeGiftTaken", memberId: actor.memberId, giftNumber: gift.number, at }, nextTurn(board, at)],
+        events: [{ type: "FreeGiftTaken", memberId: playerId, giftNumber: gift.number, at }, nextTurn(board, at)],
       };
     }
     case "PickForPlayer": {
@@ -1503,23 +1505,23 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       return { ok: true, events };
     }
     case "FinalSwap": {
-      if (finalSwapTurn(board) !== actor.memberId) return { ok: false, reason: "not-your-turn" };
-      const own = board.gifts.find((g) => g.holder === actor.memberId);
+      if (finalSwapTurn(board) !== playerId) return { ok: false, reason: "not-your-turn" };
+      const own = board.gifts.find((g) => g.holder === playerId);
       if (!own) return { ok: false, reason: "no-gift-to-swap" };
       const gift = board.gifts.find((g) => g.number === command.giftNumber);
       if (!gift) return { ok: false, reason: "unknown-gift" };
       if (!gift.opened) return { ok: false, reason: "gift-not-opened" };
       if (gift.holder === null) return { ok: false, reason: "gift-unowned" };
-      if (gift.holder === actor.memberId) return { ok: false, reason: "own-gift" };
+      if (gift.holder === playerId) return { ok: false, reason: "own-gift" };
       const blocked = finalSwapBlock(board, gift);
       if (blocked) return { ok: false, reason: blocked };
       return {
         ok: true,
-        events: [{ type: "FinalSwapMade", memberId: actor.memberId, withMemberId: gift.holder, giftNumber: gift.number, ownGiftNumber: own.number, at }],
+        events: [{ type: "FinalSwapMade", memberId: playerId, withMemberId: gift.holder, giftNumber: gift.number, ownGiftNumber: own.number, at }],
       };
     }
     case "PassFinalSwap": {
-      if (finalSwapTurn(board) !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (finalSwapTurn(board) !== playerId) return { ok: false, reason: "not-your-turn" };
       return { ok: true, events: [{ type: "FinalSwapPassed", memberId: actor.memberId, at }] };
     }
     case "OpenUnclaimedGift": {
