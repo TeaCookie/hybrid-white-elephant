@@ -8,6 +8,7 @@ import { displayNames } from "./draw";
 import { staffAccess } from "./gifts";
 import { appendEvents } from "./handlers";
 import { json, readObject } from "./http";
+import { sendEventEmails } from "./event-emails";
 import { sendTurnEmails } from "./turn-emails";
 
 /**
@@ -40,12 +41,13 @@ export async function undoStep(deps: Deps, request: Request, gameId: string): Pr
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
-    return { kind: "saved", board: deriveBoard(saved), names } as const;
+    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
   // The turn may have come back to someone, who is owed their email; and even a refusal may have saved what the clock made due.
   await sendTurnEmails(deps, gameId);
+  if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   const forHost = staff.role === "host";
   if (outcome.kind === "rejected") {
     const { decision, names } = outcome;

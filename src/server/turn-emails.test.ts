@@ -151,10 +151,20 @@ describe("the daily job", () => {
 });
 
 describe("per-game email flags", () => {
-  it("are all on to begin with", async () => {
+  it("are on to begin with, except the types that are off in v1", async () => {
     const response = await getEmailFlags(deps, fixture.hostId, fixture.gameId);
     expect(await response.json()).toEqual({
-      flags: { invite: true, "sign-in-code": true, "new-link": true, "your-turn": true, reminder: true },
+      flags: {
+        invite: true,
+        "sign-in-code": true,
+        "new-link": true,
+        "your-turn": true,
+        reminder: true,
+        "gift-stolen": false,
+        "photo-needed": false,
+        "undo-correction": false,
+        "game-ended": false,
+      },
     });
   });
 

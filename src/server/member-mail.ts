@@ -1,5 +1,5 @@
 import { and, count, eq, gte, lt, sql } from "drizzle-orm";
-import { emailSends, games, type EmailKind } from "@/db/schema";
+import { emailSends, games, hosts, type EmailKind } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { Deps } from "./deps";
 import { emailEnabled, sendCeiling, utcDay } from "./email-policy";
@@ -91,6 +91,39 @@ export async function sendToMember(
     });
   } catch (error) {
     if (claim !== null) await deps.db.delete(emailSends).where(eq(emailSends.id, claim));
+    throw error;
+  }
+  return true;
+}
+
+/**
+ * Sends one email to the game's host at their account address, under the same flags, budget and once-only rules as a
+ * member's. The host's address is read here and never logged. Returns whether it was sent.
+ */
+export async function sendToHost(
+  deps: Deps,
+  gameId: string,
+  kind: EmailKind,
+  subject: string,
+  body: string,
+  { dedupeKey = null }: { dedupeKey?: string | null } = {},
+): Promise<boolean> {
+  const [host] = await deps.db
+    .select({ email: hosts.email })
+    .from(games)
+    .innerJoin(hosts, eq(hosts.id, games.hostId))
+    .where(eq(games.id, gameId));
+  if (!host) return false;
+  const claim = await claimSend(deps, gameId, kind, dedupeKey);
+  if (claim === null) return false;
+  try {
+    await deps.email.send({
+      to: host.email,
+      subject,
+      text: `${body}\n\n--\nYou get this because you host this game. Turn this type of email off under the game's email settings.\nHow we handle your email: ${deps.baseUrl}/privacy`,
+    });
+  } catch (error) {
+    await deps.db.delete(emailSends).where(eq(emailSends.id, claim));
     throw error;
   }
   return true;
