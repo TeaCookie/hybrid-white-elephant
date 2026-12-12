@@ -511,7 +511,7 @@ export async function getMe(deps: Deps, request: Request): Promise<Response> {
   if (!me) return json({ error: "not-signed-in" }, 401);
   const board = deriveBoard(await loadHistory(deps.db, me.gameId));
   const roster = await deps.db
-    .select({ id: members.id, displayName: members.displayName, plays: members.plays })
+    .select({ id: members.id, displayName: members.displayName, plays: members.plays, host: sql<boolean>`${members.hostId} is not null` })
     .from(members)
     .where(and(eq(members.gameId, me.gameId), isNull(members.removedAt), isNotNull(members.displayName)))
     .orderBy(asc(members.createdAt), asc(members.id));
