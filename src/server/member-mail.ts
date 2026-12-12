@@ -52,7 +52,7 @@ function claimSend(deps: Deps, gameId: string, kind: EmailKind, dedupeKey: strin
 }
 
 /**
- * Sends one email to a member. Every email ends with both opt-out links and the privacy notice.
+ * Sends one email to a member. Every email ends with the applicable opt-out links and the privacy notice.
  * Nothing is sent once the member has stopped emails or removed themselves, when the game has this type switched off,
  * or when the daily budget has no room for it. An email with a `dedupeKey` is sent at most once; if the provider
  * refuses it, the claim is dropped so a later check can try again. Returns whether it was sent.
