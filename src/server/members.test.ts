@@ -644,7 +644,7 @@ describe("the host renaming a player", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ displayName: "Ada Lovelace" });
     expect((await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json()).displayName).toBe("Ada Lovelace");
-    expect((await (await listMembers(deps, hostId, gameId)).json()).members[0].displayName).toBe("Ada Lovelace");
+    expect((await (await listMembers(deps, hostId, gameId)).json()).members.find((m: { email: string | null }) => m.email === "ada@example.com").displayName).toBe("Ada Lovelace");
   });
 
   it("can name someone who has not chosen a name, or has not even joined", async () => {
@@ -831,8 +831,9 @@ describe("the host's view of members", () => {
 
     expect(response.status).toBe(200);
     expect((await response.json()).members).toEqual([
-      { id: expect.any(String), email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
-      { id: expect.any(String), email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: true, email: "host@example.com", displayName: "Host", plays: false, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: false, email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: false, email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
     ]);
     const [other] = await deps.db
       .insert(hosts)
@@ -847,7 +848,7 @@ describe("the host's view of members", () => {
     await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
     await optOutRequest(linkParams(email.sent[0]!, "remove-me"));
 
-    expect((await (await listMembers(deps, hostId, gameId)).json()).members).toEqual([]);
+    expect((await (await listMembers(deps, hostId, gameId)).json()).members.map((m: { host: boolean }) => m.host)).toEqual([true]);
   });
 });
 
