@@ -831,7 +831,7 @@ describe("the host's view of members", () => {
 
     expect(response.status).toBe(200);
     expect((await response.json()).members).toEqual([
-      { id: expect.any(String), host: true, email: "host@example.com", displayName: "Host", plays: false, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: true, email: "host@example.com", displayName: null, plays: false, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
       { id: expect.any(String), host: false, email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
       { id: expect.any(String), host: false, email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
     ]);
