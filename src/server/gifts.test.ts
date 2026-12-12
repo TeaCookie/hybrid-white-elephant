@@ -144,7 +144,7 @@ describe("registering a gift with a photo", () => {
     expect(response.status).toBe(201);
     const [joined] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
     expect(joined!.plays).toBe(true);
-    expect((await list(deps, hostCookie)).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+    expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
   });
 
   it("lets a helper register gifts, numbering them in order", async () => {
