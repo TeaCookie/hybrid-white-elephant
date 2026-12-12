@@ -143,14 +143,29 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         now: deps.now(),
       });
       if (!decision.ok) return { kind: "rejected", decision } as const;
+
+      let events = [...decision.events];
+      const afterGift = [...history, ...events];
+      // If the host joins after the turn order exists, append their one player entry to the remaining queue.
+      if (brought.id === access.hostMemberId && !brought.plays && deriveBoard(afterGift).draw) {
+        const joined = decide({
+          history: afterGift,
+          command: { type: "AddPlayer", memberId: brought.id },
+          version: afterGift.length,
+          actor: access,
+          now: deps.now(),
+        });
+        if (!joined.ok) return { kind: "rejected", decision: joined } as const;
+        events = [...events, ...joined.events];
+      }
       await tx.insert(gameEvents).values(
-        decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
+        events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
       );
       // The host seat becomes a player only when the host registers their first gift.
       if (brought.id === access.hostMemberId && !brought.plays) {
         await tx.update(members).set({ plays: true }).where(eq(members.id, brought.id));
       }
-      const gift = registeredGifts([...history, ...decision.events]).find((g) => g.photoKey === photoKey);
+      const gift = registeredGifts([...history, ...events]).find((g) => g.photoKey === photoKey);
       if (!gift) throw new Error("registered gift missing from its own history");
       return { kind: "saved", gift } as const;
     });
