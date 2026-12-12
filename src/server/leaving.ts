@@ -18,8 +18,9 @@ import { sendTurnEmails } from "./turn-emails";
  * No game version is asked for: a request to have one's data deleted is never refused because the game has moved on.
  */
 export async function leaveSeat(deps: Deps, memberId: string, gift: GiftChoice): Promise<boolean> {
-  const [seat] = await deps.db.select({ gameId: members.gameId }).from(members).where(eq(members.id, memberId));
-  if (!seat) return false;
+  const [seat] = await deps.db.select({ gameId: members.gameId, hostId: members.hostId }).from(members).where(eq(members.id, memberId));
+  // The host cannot remove the host seat while retaining ownership of the game.
+  if (!seat || seat.hostId !== null) return false;
   const { gameId } = seat;
   const now = deps.now();
 
