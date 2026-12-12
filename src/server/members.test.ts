@@ -900,7 +900,7 @@ describe("appointing helpers", () => {
     const me = await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json();
 
     expect(me.helper).toBe(true);
-    expect(me.members[0].helper).toBe(true);
+    expect(me.members.find((m: { id: string }) => m.id === ada).helper).toBe(true);
     expect(JSON.stringify(me)).not.toContain("@");
   });
 
