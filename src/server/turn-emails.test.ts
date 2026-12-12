@@ -48,7 +48,8 @@ describe("the turn email", () => {
     expect(email.sent[0]!.text).toContain("stop all emails for this game");
     expect(email.sent[0]!.text).not.toContain("remove me and delete my email");
     await deps.db.update(members).set({ emailsStoppedAt: deps.now() }).where(eq(members.id, hostSeat!.id));
-    expect(await sendToMember(deps, hostSeat!, "your-turn", "Host turn", "It is your turn.", { dedupeKey: "host-turn:2" })).toBe(false);
+    const [stoppedHostSeat] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
+    expect(await sendToMember(deps, stoppedHostSeat!, "your-turn", "Host turn", "It is your turn.", { dedupeKey: "host-turn:2" })).toBe(false);
     expect(email.sent).toHaveLength(1);
   });
 
