@@ -91,7 +91,7 @@ describe("creating and reading a game", () => {
     const { id } = await created.json();
     const seats = await deps.db.select().from(members).where(eq(members.gameId, id));
     expect(seats).toHaveLength(1);
-    expect(seats[0]).toMatchObject({ hostId, plays: false, claimedAt: expect.any(Date), displayName: null });
+    expect(seats[0]).toMatchObject({ hostId, plays: false, claimedAt: expect.any(Date), displayName: "Host" });
     expect(seats[0]!.emailCiphertext).toBeTruthy();
     expect(seats[0]!.emailHash).toMatch(/^[0-9a-f]{64}$/);
   });
