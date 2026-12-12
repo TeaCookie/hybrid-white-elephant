@@ -329,8 +329,9 @@ describe("brought-by is hidden from players", () => {
   it("lists the playing members for the host and helpers to choose from", async () => {
     for (const cookie of [hostCookie, helper.cookie]) {
       const { players } = await (await list(cookie)).json();
-      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
-      expect(Object.keys(players[0]).sort()).toEqual(["displayName", "id"]);
+      const expected = cookie === hostCookie ? ["Ada", "Bob", "Hana", "Host"] : ["Ada", "Bob", "Hana"];
+      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(expected.sort());
+      expect(Object.keys(players[0]).sort()).toEqual(["displayName", "host", "id"]);
     }
   });
 
