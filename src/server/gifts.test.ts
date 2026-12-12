@@ -137,6 +137,16 @@ describe("registering a gift with a photo", () => {
     expect(photos.keys()[0]).toContain(gameId);
   });
 
+  it("makes the host a player only when they register their first gift", async () => {
+    const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
+    expect(hostSeat!.plays).toBe(false);
+    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
+    expect(response.status).toBe(201);
+    const [joined] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
+    expect(joined!.plays).toBe(true);
+    expect((await list(deps, hostCookie)).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+  });
+
   it("lets a helper register gifts, numbering them in order", async () => {
     await registered(hostCookie);
     const second = await registered(helper.cookie, { broughtBy: bob.id });
