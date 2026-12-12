@@ -149,7 +149,9 @@ export const emailSends = pgTable(
     gameId: uuid("game_id")
       .notNull()
       .references(() => games.id, { onDelete: "cascade" }),
-    kind: text("kind", { enum: ["invite", "sign-in-code", "new-link", "your-turn", "reminder"] }).notNull(),
+    kind: text("kind", {
+      enum: ["invite", "sign-in-code", "new-link", "your-turn", "reminder", "gift-stolen", "photo-needed", "undo-correction", "game-ended"],
+    }).notNull(),
     /** Names the one occasion an email is for, when it must be sent at most once. Null for the rest. */
     dedupeKey: text("dedupe_key"),
     sentAt: timestamp("sent_at", { withTimezone: true }).notNull(),

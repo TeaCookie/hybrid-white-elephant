@@ -7,6 +7,11 @@ export const EMAIL_DEFAULTS: Record<EmailKind, boolean> = {
   "new-link": true,
   "your-turn": true,
   reminder: true,
+  // Implemented but off in v1. Each is sent only once the host turns it on, and always after the turn emails in the budget.
+  "gift-stolen": false,
+  "photo-needed": false,
+  "undo-correction": false,
+  "game-ended": false,
 };
 
 /** The email provider's free daily allowance, shared by every game. */

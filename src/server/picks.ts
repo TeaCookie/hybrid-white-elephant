@@ -20,6 +20,7 @@ import { staffAccess } from "./gifts";
 import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
+import { sendEventEmails } from "./event-emails";
 import { sendTurnEmails } from "./turn-emails";
 
 /** Room for the form's own framing around the largest photo. */
@@ -124,12 +125,13 @@ async function turnAction(
     if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
-    return { kind: "saved", board: deriveBoard(saved), names } as const;
+    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
   // Even a refused action may have saved what the clock had made due.
   await sendTurnEmails(deps, gameId);
+  if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   if (outcome.kind === "rejected") {
     const { decision, names } = outcome;
     if (decision.reason === "stale-version") {
@@ -215,7 +217,7 @@ export async function openingAction(
       if (!decision.ok) return { kind: "rejected", decision, names } as const;
 
       const saved = await appendEvents(tx, gameId, history, decision.events);
-      return { kind: "saved", board: deriveBoard(saved), names } as const;
+      return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
     });
   } catch (error) {
     await discardPhoto();
@@ -223,6 +225,7 @@ export async function openingAction(
   }
 
   if (outcome.kind !== "not-found") await sendTurnEmails(deps, gameId);
+  if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   if (outcome.kind !== "saved") {
     // Nothing was saved, so the photo that came with it is not kept.
     await discardPhoto();

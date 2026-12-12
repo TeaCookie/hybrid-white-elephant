@@ -9,6 +9,7 @@ import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { appendEvents } from "./handlers";
 import { json, readObject, UUID } from "./http";
+import { sendEventEmails } from "./event-emails";
 import { sendTurnEmails } from "./turn-emails";
 
 /**
@@ -79,12 +80,13 @@ export async function hostTurnAction(
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
     await onSaved?.(tx);
-    return { kind: "saved", board: deriveBoard(saved), names } as const;
+    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
   // Even a refused action may have saved what the clock had made due.
   await sendTurnEmails(deps, gameId);
+  if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   if (outcome.kind === "invalid") return json({ error: outcome.error }, 422);
   if (outcome.kind === "rejected") {
     const { decision, names } = outcome;
