@@ -84,7 +84,12 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       : await deps.db.select().from(members).where(and(eq(members.gameId, gameId), eq(members.emailHash, emailHash)));
     if (!member) throw new Error("member lookup returned no row");
 
-    // The host already owns this seat through their host account; never send them a second invite.\n    if (member.hostId) {\n      results.push({ email: address, status: "already-joined" });\n      continue;\n    }\n    if (member.claimedAt) {
+    // The host already owns this seat through their host account; never send them a second invite.
+    if (member.hostId) {
+      results.push({ email: address, status: "already-joined" });
+      continue;
+    }
+    if (member.claimedAt) {
       results.push({ email: address, status: "already-joined" });
       continue;
     }
@@ -114,7 +119,13 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       member,
       "invite",
       `You are invited to ${gameName}`,
-      `You have been invited to take part in a white elephant gift exchange, "${gameName}".\n\nOpen this link and choose Continue to take your seat. You have 14 days to do that:\n\n${deps.baseUrl}/invite?token=${token}\n\n${DO_NOT_FORWARD} To sign in on another device later, open the same link there and we will email you a code.`,
+      `You have been invited to take part in a white elephant gift exchange, "${gameName}".
+
+Open this link and choose Continue to take your seat. You have 14 days to do that:
+
+${deps.baseUrl}/invite?token=${token}
+
+${DO_NOT_FORWARD} To sign in on another device later, open the same link there and we will email you a code.`,
     );
     results.push({ email: address, status: !sent ? "not-sent" : created ? "invited" : "resent" });
   }
@@ -266,7 +277,9 @@ export async function requestSignInCode(deps: Deps, request: Request): Promise<R
         member,
         "sign-in-code",
         "Your sign-in code",
-        `Your sign-in code is: ${code}\n\nIt expires in 10 minutes. Enter it on the device you want to sign in on. If you did not ask for it, ignore this email: nobody can sign in without it.`,
+        `Your sign-in code is: ${code}
+
+It expires in 10 minutes. Enter it on the device you want to sign in on. If you did not ask for it, ignore this email: nobody can sign in without it.`,
       );
     }
   }
@@ -371,7 +384,13 @@ export async function rotateLink(deps: Deps, hostId: string, gameId: string, mem
     member,
     "new-link",
     `Your new link for ${gameName}`,
-    `The host has replaced your personal link for "${gameName}". The old link, and any device signed in with it, no longer works.\n\nOpen this new link and choose Continue to take your seat again:\n\n${deps.baseUrl}/invite?token=${token}\n\n${DO_NOT_FORWARD}`,
+    `The host has replaced your personal link for "${gameName}". The old link, and any device signed in with it, no longer works.
+
+Open this new link and choose Continue to take your seat again:
+
+${deps.baseUrl}/invite?token=${token}
+
+${DO_NOT_FORWARD}`,
   );
   return json({ status: "rotated", emailed });
 }
@@ -602,7 +621,8 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
     if (!member) return { kind: "unknown-member" } as const;
     if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;
 
-    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));\n    const history = await loadHistory(tx, gameId);
+    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));
+    const history = await loadHistory(tx, gameId);
     const decision = decide({
       history,
       command: { type: "AppointHelper", memberId },
