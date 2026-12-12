@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, or } from "drizzle-orm";
 import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type GameEvent, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
@@ -180,7 +180,7 @@ export async function listGifts(deps: Deps, request: Request, gameId: string): P
   const players = await deps.db
     .select({ id: members.id, displayName: members.displayName })
     .from(members)
-    .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)))
+    .where(and(eq(members.gameId, gameId), isNull(members.removedAt), access.hostMemberId ? or(eq(members.plays, true), eq(members.id, access.hostMemberId)) : eq(members.plays, true)))
     .orderBy(asc(members.createdAt), asc(members.id));
 
   const names = new Map(players.map((p) => [p.id, p.displayName]));
