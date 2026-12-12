@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { DEFAULT_RULES } from "@/engine";
-import { gameEvents, games, hosts } from "@/db/schema";
+import { gameEvents, games, hosts, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
 import { createGame, getGame, getHostGame, health, listGames, updateRules } from "./handlers";
 
@@ -84,6 +84,16 @@ describe("creating and reading a game", () => {
     const fetched = await getGame(deps, id);
     expect(fetched.status).toBe(200);
     expect(await fetched.json()).toEqual({ id, board });
+  });
+
+  it("creates one associated host seat without making the host a player", async () => {
+    const created = await createGame(deps, hostId, jsonRequest("/api/games", "POST", { name: "Office exchange" }));
+    const { id } = await created.json();
+    const seats = await deps.db.select().from(members).where(eq(members.gameId, id));
+    expect(seats).toHaveLength(1);
+    expect(seats[0]).toMatchObject({ hostId, plays: false, claimedAt: expect.any(Date), displayName: "Host" });
+    expect(seats[0]!.emailCiphertext).toBeTruthy();
+    expect(seats[0]!.emailHash).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("rejects a blank name without storing anything", async () => {
