@@ -17,7 +17,7 @@ export type Role = "host" | "helper" | "player";
 export const ROLES: readonly Role[] = ["host", "helper", "player"];
 
 /** The acting member: their seat in the game and the role that seat holds. */
-export type Actor = { memberId: string; role: Role };
+export type Actor = { memberId: string; role: Role; /** Host seat identity, supplied when a host performs a member-role operation. */ hostMemberId?: string };
 
 /** 0 is Sunday, 6 is Saturday. */
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
@@ -410,6 +410,7 @@ export type Rejection =
   | "already-created"
   | "game-not-created"
   | "member-required"
+  | "host-cannot-be-helper"
   | "already-helper"
   | "no-pending-pick"
   | "gift-not-free"
@@ -1291,6 +1292,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       if (!board.created) return { ok: false, reason: "game-not-created" };
       const memberId = command.memberId.trim();
       if (memberId === "") return { ok: false, reason: "member-required" };
+      if (actor.role === "host" && actor.hostMemberId === memberId) return { ok: false, reason: "host-cannot-be-helper" };
       if (board.helpers.includes(memberId)) return { ok: false, reason: "already-helper" };
       return { ok: true, events: [{ type: "HelperAppointed", memberId, at }] };
     }
