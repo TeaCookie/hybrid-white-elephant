@@ -176,6 +176,13 @@ describe("engine: appointing helpers", () => {
     });
   });
 
+  it("rejects appointing the host member seat as a helper", () => {
+    const hostActor: Actor = { memberId: "host-account", role: "host", hostMemberId: "host-seat" };
+    expect(run({ type: "AppointHelper", memberId: "host-seat" }, hostActor, [created])).toEqual({
+      ok: false, reason: "host-cannot-be-helper",
+    });
+  });
+
   it("rejects appointing the same helper twice", () => {
     const history: GameEvent[] = [created, { type: "HelperAppointed", memberId: "helper-2", at }];
     expect(run(appointHelper2, host, history)).toEqual({
