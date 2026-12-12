@@ -668,8 +668,7 @@ describe("the host renaming a player", () => {
     await firstDevice("ada@example.com", "Ada");
     const ada = await memberIdOf("ada@example.com");
 
-    for (const displayName of ["", "   ", "x".repeat(41), "bad
-name", 5, undefined]) {
+    for (const displayName of ["", "   ", "x".repeat(41), "bad\\nname", 5, undefined]) {
       expect((await rename(ada, displayName)).status).toBe(422);
     }
   });
@@ -726,8 +725,7 @@ describe("display names", () => {
   it("must be 1 to 40 visible characters", async () => {
     const cookie = await join("ada@example.com");
 
-    for (const displayName of ["", "   ", "x".repeat(41), "bad
-name", 5]) {
+    for (const displayName of ["", "   ", "x".repeat(41), "bad\\nname", 5]) {
       const response = await setDisplayName(deps, asMember(cookie, "/api/me/display-name", "POST", { displayName }));
       expect(response.status).toBe(422);
     }
