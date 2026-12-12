@@ -70,8 +70,8 @@ export const gameEvents = pgTable(
 
 /**
  * A seat in one game. The address is stored only encrypted (`emailCiphertext`) plus a keyed hash
- * for lookups; both are cleared when the person removes themselves. Whether a member is a helper
- * lives in the event log, not here.
+ * for lookups; both are cleared when a member removes themselves. The host seat is permanent while its game exists,
+ * and its `hostId` links it to the owning host account. Whether a member is a helper lives in the event log, not here.
  */
 export const members = pgTable(
   "members",
