@@ -1354,7 +1354,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       return { ok: true, events: [{ type: "GiftPicked", memberId: playerId, giftNumber: command.giftNumber, at }] };
     }
     case "StealGift": {
-      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.turnHolder !== playerId) return { ok: false, reason: "not-your-turn" };
       if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
       const gift = board.gifts.find((g) => g.number === command.giftNumber);
       if (!gift) return { ok: false, reason: "unknown-gift" };
@@ -1370,7 +1370,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       };
     }
     case "TakeFreeGift": {
-      if (board.turnHolder !== actor.memberId) return { ok: false, reason: "not-your-turn" };
+      if (board.turnHolder !== playerId) return { ok: false, reason: "not-your-turn" };
       if (board.pendingPick) return { ok: false, reason: "pick-already-pending" };
       const gift = board.gifts.find((g) => g.number === command.giftNumber);
       if (!gift) return { ok: false, reason: "unknown-gift" };
