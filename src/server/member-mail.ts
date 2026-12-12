@@ -38,7 +38,7 @@ export async function mayEmail(deps: Deps, db: Reader, gameId: string, kind: Ema
  * Takes a place in today's tally before sending, so sends made at the same moment cannot overrun the budget and a
  * one-off email cannot be claimed twice. Returns the row's id, or null when this email must not be sent.
  */
-export function claimSend(deps: Deps, gameId: string, kind: EmailKind, dedupeKey: string | null): Promise<number | null> {
+function claimSend(deps: Deps, gameId: string, kind: EmailKind, dedupeKey: string | null): Promise<number | null> {
   return deps.db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${BUDGET_LOCK})`);
     if (!(await mayEmail(deps, tx, gameId, kind))) return null;
@@ -120,7 +120,7 @@ export async function sendToHost(
     await deps.email.send({
       to: host.email,
       subject,
-      text: `${body}\n\n--\nYou get this because you host this game. Turn this type of email off under the game's email settings.`,
+      text: `${body}\n\n--\nYou get this because you host this game. Turn this type of email off under the game's email settings.\nHow we handle your email: ${deps.baseUrl}/privacy`,
     });
   } catch (error) {
     await deps.db.delete(emailSends).where(eq(emailSends.id, claim));

@@ -10,7 +10,7 @@ type Member = typeof members.$inferSelect;
 /** Who holds what, and whose turn it is: what an undo can change for a player. */
 function standing(board: Board, memberId: string): string {
   const held = board.gifts.filter((g) => g.holder === memberId).map((g) => g.number);
-  return JSON.stringify([held, board.turnHolder === memberId]);
+  return JSON.stringify([held, board.turnHolder === memberId, board.pendingPick?.memberId === memberId]);
 }
 
 /**
@@ -33,6 +33,7 @@ export async function sendEventEmails(deps: Deps, gameId: string, before: readon
     const member = (id: string) => roster.find((m) => m.id === id);
     const name = (id: string) => member(id)?.displayName ?? "Someone";
     const board = deriveBoard(after);
+    const earlier = deriveBoard(before);
     const game = board.name ?? "the white elephant exchange";
     const giftLabel = (number: number) => board.gifts.find((g) => g.number === number)?.label ?? `Gift ${number}`;
     const app = deps.baseUrl;
@@ -47,6 +48,24 @@ export async function sendEventEmails(deps: Deps, gameId: string, before: readon
       }
     };
 
+    // A gift that now needs its photo: opened with a placeholder, or handed over by the host while still wrapped. An undo
+    // only restores what was already so, and says nothing new.
+    if (!added.some((e) => e.type === "StepUndone")) {
+      const needing = board.gifts.filter((g) => g.photoToFollow && !earlier.gifts.find((e) => e.number === g.number)?.photoToFollow);
+      const at = String(after.length);
+      for (const gift of needing) {
+        const subject = `Photo needed for ${gift.label} in ${game}`;
+        const text = `${gift.label} in "${game}" has been opened without a photo. Please photograph it and add the photo.\n\n${app}`;
+        const helpers = roster.filter((m) => board.helpers.includes(m.id));
+        await each(helpers, "photo-needed", `photo-needed:${gift.number}:${at}`, subject, () => text);
+        try {
+          await sendToHost(deps, gameId, "photo-needed", subject, text, { dedupeKey: `photo-needed:${gift.number}:${at}:host` });
+        } catch (error) {
+          console.error("event-emails: could not send photo-needed to the host", describeError(error));
+        }
+      }
+    }
+
     for (const [index, event] of added.entries()) {
       const key = String(before.length + index + 1);
       if (event.type === "GiftStolen") {
@@ -56,22 +75,11 @@ export async function sendEventEmails(deps: Deps, gameId: string, before: readon
             `${name(event.memberId)} has stolen ${giftLabel(event.giftNumber)} from you in "${game}". It is your turn now: pick or steal a gift.\n\n${app}`,
           );
         }
-      } else if (event.type === "PickConfirmed" && event.photoKey === null) {
-        const label = giftLabel(event.giftNumber);
-        const subject = `Photo needed for ${label} in ${game}`;
-        const text = `${label} in "${game}" was opened without a photo. Please photograph it and add the photo.\n\n${app}`;
-        const helpers = roster.filter((m) => board.helpers.includes(m.id));
-        await each(helpers, "photo-needed", `photo-needed:${key}`, subject, () => text);
-        try {
-          await sendToHost(deps, gameId, "photo-needed", subject, text, { dedupeKey: `photo-needed:${key}:host` });
-        } catch (error) {
-          console.error("event-emails: could not send photo-needed to the host", describeError(error));
-        }
       } else if (event.type === "StepUndone") {
-        const earlier = deriveBoard(before);
-        const affected = roster.filter((m) => standing(earlier, m.id) !== standing(board, m.id));
+        // Whoever took the step back knows already; everyone else whose place in the game changed is told.
+        const affected = roster.filter((m) => m.id !== event.undoneBy && standing(earlier, m.id) !== standing(board, m.id));
         await each(affected, "undo-correction", `undo-correction:${key}`, `Correction in ${game}`, () =>
-          `A recent step in "${game}" has been undone, so things have changed for you. Please check the game before you act.\n\n${app}`,
+          `A step in "${game}" (${event.kind}) has been undone, so things have changed for you. Please check the game before you act.\n\n${app}`,
         );
       } else if (event.type === "GameEnded") {
         await each(roster, "game-ended", `game-ended`, `The game has ended: ${game}`, () =>

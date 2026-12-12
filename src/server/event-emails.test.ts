@@ -5,6 +5,7 @@ import { createGameFixture } from "../../tests/game-fixture";
 import { getEmailFlags, setEmailFlags } from "./email-flags";
 import { DAILY_SEND_LIMIT, SIGN_IN_CODE_RESERVE } from "./email-policy";
 import { endGame } from "./ending";
+import { setGiftHolder } from "./host-edits";
 import { requestSignInCode } from "./members";
 import { hashToken } from "./passwords";
 import { memberInvites } from "@/db/schema";
@@ -106,6 +107,18 @@ describe("photo needed", () => {
     expect(email.sent.filter((m) => m.subject.startsWith(subject))).toHaveLength(2);
   });
 
+  it("also goes out when the host hands over a wrapped gift, leaving its photo to follow", async () => {
+    await enableAll();
+    await fixture.startGame();
+
+    const body = { version: await fixture.version(), memberId: fixture.order[2]!.id };
+    const response = await setGiftHolder(deps, fixture.hostId, fixture.gameId, "3", jsonRequest("/holder", "PUT", body));
+    expect(response.status).toBe(200);
+
+    expect(mailsTo(fixture.cy.email, "Photo needed")).toHaveLength(1);
+    expect(mailsTo("host@example.com", "Photo needed")).toHaveLength(1);
+  });
+
   it("is not sent again by later activity", async () => {
     await enableAll();
     await fixture.startGame();
@@ -118,6 +131,17 @@ describe("photo needed", () => {
 });
 
 describe("undo correction", () => {
+  it("goes to a player whose pending pick was undone, but not to the helper who undid it", async () => {
+    await enableAll();
+    await fixture.startGame();
+    await fixture.pick(fixture.order[0]!, 1);
+
+    await undo();
+
+    expect(mailsTo(fixture.order[0]!.email, "Correction")).toHaveLength(1);
+    expect(mailsTo(fixture.cy.email, "Correction")).toHaveLength(0);
+  });
+
   it("goes to the players the undo affected", async () => {
     await enableAll();
     const { first, second } = await aSteal();
