@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { gameEvents, games, hostSessions, hosts, memberSessions, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
 import { SESSION_COOKIE } from "./accounts";
-import { createGame } from "./handlers";
+import { createGame, getHostGame } from "./handlers";
+import { runDraw } from "./draw";
 import { heic, jpeg, png, webp } from "../../tests/photo-fixtures";
 import { getGiftPhoto, listGifts, listMyGifts, registerGift, setGiftAltText } from "./gifts";
 import { appointHelper, getMe, MEMBER_COOKIE } from "./members";
@@ -146,6 +147,22 @@ describe("registering a gift with a photo", () => {
     const [joined] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
     expect(joined!.plays).toBe(true);
     expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+  });
+
+  it("appends the host to the remaining turn queue when their first gift is registered after the draw", async () => {
+    await registered(hostCookie, { broughtBy: ada.id });
+    await registered(hostCookie, { broughtBy: bob.id });
+    await registered(hostCookie, { broughtBy: helper.id });
+    const before = await (await getHostGame(deps, hostId, gameId)).json();
+    expect((await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "host-late-join", version: before.board.version }))).status).toBe(200);
+
+    const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
+    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
+    expect(response.status).toBe(201);
+    const after = await (await getHostGame(deps, hostId, gameId)).json();
+    expect(after.board.draw.order).toContain(hostSeat!.id);
+    expect(after.board.waiting).toContain(hostSeat!.id);
+    expect((await deps.db.select().from(members).where(eq(members.id, hostSeat!.id)))[0]!.plays).toBe(true);
   });
 
   it("lets a helper register gifts, numbering them in order", async () => {
