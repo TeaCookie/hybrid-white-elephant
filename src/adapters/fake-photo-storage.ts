@@ -25,4 +25,8 @@ export class FakePhotoStorage implements PhotoStorage {
   async delete(key: string): Promise<void> {
     this.objects.delete(key);
   }
+
+  async deleteGame(gameId: string): Promise<void> {
+    for (const key of this.keys()) if (key.startsWith(`games/${gameId}/`)) this.objects.delete(key);
+  }
 }

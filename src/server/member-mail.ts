@@ -1,4 +1,4 @@
-import { and, count, eq, gte, lt, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { emailSends, games, hosts, type EmailKind } from "@/db/schema";
 import type { Db } from "@/db/client";
 import type { Deps } from "./deps";
@@ -21,7 +21,10 @@ const BUDGET_LOCK = 7_140_014;
 
 /** Whether the game's flags and today's budget allow one more email of this kind. */
 export async function mayEmail(deps: Deps, db: Reader, gameId: string, kind: EmailKind): Promise<boolean> {
-  const [game] = await db.select({ flags: games.emailFlags }).from(games).where(eq(games.id, gameId));
+  const [game] = await db
+    .select({ flags: games.emailFlags })
+    .from(games)
+    .where(and(eq(games.id, gameId), isNull(games.purgedAt)));
   if (!game || !emailEnabled(game.flags, kind)) return false;
   const ceiling = sendCeiling(kind);
   if (ceiling === Infinity) return true;
@@ -41,6 +44,8 @@ export async function mayEmail(deps: Deps, db: Reader, gameId: string, kind: Ema
 function claimSend(deps: Deps, gameId: string, kind: EmailKind, dedupeKey: string | null): Promise<number | null> {
   return deps.db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${BUDGET_LOCK})`);
+    // Waits out a purge of this game, so the check below sees it and no row is added after the purge has deleted them.
+    await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).for("key share");
     if (!(await mayEmail(deps, tx, gameId, kind))) return null;
     const [row] = await tx
       .insert(emailSends)

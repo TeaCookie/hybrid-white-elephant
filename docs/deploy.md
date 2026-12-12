@@ -22,7 +22,7 @@ Target: Vercel (free plan) with Neon Postgres (free plan).
 
 ## Daily job
 
-`vercel.json` runs `GET /api/cron/daily` once a day at 14:00 UTC (on the free plan, any time up to 15:00). It records reminders, pushes overdue turns and sends any turn email still owed. It only runs on the production deployment.
+`vercel.json` runs `GET /api/cron/daily` once a day at 14:00 UTC (on the free plan, any time up to 15:00). It records reminders, pushes overdue turns, sends any turn email still owed and purges games that ended at least 7 days ago, leaving the host only each game's name and end date. A purge cannot be undone. It only runs on the production deployment.
 
 **Set the hour for your office.** One daily run cannot suit every timezone. The job may record a reminder up to two hours before a game's reminder time, so with the default 08:00 reminder and 09:00 to 17:00 day, a run starting at 14:00 UTC lands like this:
 

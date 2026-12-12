@@ -45,6 +45,10 @@ export const games = pgTable("games", {
     .references(() => hosts.id, { onDelete: "cascade" }),
   /** Set when the game ends. A game with no end date is active and counts toward the host's limit of three. */
   endedAt: timestamp("ended_at", { withTimezone: true }),
+  /** Set when the game is purged, 7 days after it ended. Only the host's stub is left: this row's name and end date. */
+  purgedAt: timestamp("purged_at", { withTimezone: true }),
+  /** The game's name, copied here by the purge because the event log that held it is deleted. Null until then. */
+  stubName: text("stub_name"),
   /** The email types the host has switched on or off, by kind. A kind not named here follows its default. */
   emailFlags: jsonb("email_flags").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

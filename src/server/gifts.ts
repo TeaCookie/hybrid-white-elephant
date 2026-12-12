@@ -27,7 +27,7 @@ export async function accessTo(deps: Deps, request: Request, gameId: string, act
   const [game] = await deps.db
     .select({ hostId: games.hostId, endedAt: games.endedAt })
     .from(games)
-    .where(eq(games.id, gameId));
+    .where(and(eq(games.id, gameId), isNull(games.purgedAt)));
   if (!game || (activeOnly && game.endedAt !== null)) return json({ error: "not-found" }, 404);
 
   if (host && game.hostId === host.id) {

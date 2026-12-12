@@ -43,6 +43,19 @@ describe("PostgresPhotoStorage", () => {
     expect(await storage.get(key)).toBeNull();
   });
 
+  it("deletes every photo of one game and no other", async () => {
+    const [host] = await deps.db.select({ id: hosts.id }).from(hosts);
+    const [other] = await deps.db.insert(games).values({ hostId: host!.id }).returning({ id: games.id });
+    const kept = `games/${other!.id}/gifts/a.jpg`;
+    await storage.put(key, new Uint8Array([1]), "image/jpeg");
+    await storage.put(kept, new Uint8Array([2]), "image/jpeg");
+
+    await storage.deleteGame(gameId);
+
+    expect(await storage.get(key)).toBeNull();
+    expect(await storage.get(kept)).toEqual(new Uint8Array([2]));
+  });
+
   it("goes with the game when the game is deleted, so deleting an account deletes its photos", async () => {
     await storage.put(key, new Uint8Array([1]), "image/jpeg");
     await deps.db.execute(sql`DELETE FROM hosts`);

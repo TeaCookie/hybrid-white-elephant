@@ -29,4 +29,8 @@ export class PostgresPhotoStorage implements PhotoStorage {
   async delete(key: string): Promise<void> {
     await this.db.delete(giftPhotos).where(eq(giftPhotos.key, key));
   }
+
+  async deleteGame(gameId: string): Promise<void> {
+    await this.db.delete(giftPhotos).where(eq(giftPhotos.gameId, gameId));
+  }
 }

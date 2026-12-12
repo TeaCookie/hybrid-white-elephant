@@ -1,16 +1,15 @@
-import { and, eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { games, type EmailKind } from "@/db/schema";
 import type { Deps } from "./deps";
 import { EMAIL_DEFAULTS, emailEnabled } from "./email-policy";
 import { json, readObject, UUID } from "./http";
+import { ownGame } from "./own-game";
 
 const KINDS = Object.keys(EMAIL_DEFAULTS) as EmailKind[];
 
 function view(stored: Record<string, boolean>) {
   return { flags: Object.fromEntries(KINDS.map((kind) => [kind, emailEnabled(stored, kind)])) };
 }
-
-const ownGame = (hostId: string, gameId: string) => and(eq(games.id, gameId), eq(games.hostId, hostId));
 
 /** Which types of email the host's game sends. */
 export async function getEmailFlags(deps: Deps, hostId: string, gameId: string): Promise<Response> {

@@ -6,6 +6,7 @@ import { normaliseEmail } from "./accounts";
 import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
 import { leaveSeat } from "./leaving";
+import { ownGame } from "./own-game";
 import {
   decryptEmail,
   emailLookupHash,
@@ -492,7 +493,7 @@ export async function emailsSentToday(deps: Deps, hostId: string, gameId: string
   const [game] = await deps.db
     .select({ id: games.id })
     .from(games)
-    .where(and(eq(games.id, gameId), eq(games.hostId, hostId)));
+    .where(ownGame(hostId, gameId));
   if (!game) return json({ error: "not-found" }, 404);
 
   const { date, start, end } = utcDay(deps.now());
@@ -567,7 +568,7 @@ export async function listMembers(deps: Deps, hostId: string, gameId: string): P
   const [game] = await deps.db
     .select({ id: games.id })
     .from(games)
-    .where(and(eq(games.id, gameId), eq(games.hostId, hostId)));
+    .where(ownGame(hostId, gameId));
   if (!game) return json({ error: "not-found" }, 404);
 
   const board = deriveBoard(await loadHistory(deps.db, gameId));
@@ -611,7 +612,7 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
     const [game] = await tx
       .select({ id: games.id })
       .from(games)
-      .where(and(eq(games.id, gameId), eq(games.hostId, hostId)))
+      .where(ownGame(hostId, gameId))
       .for("update");
     if (!game) return { kind: "not-found" } as const;
     if (!UUID.test(memberId)) return { kind: "unknown-member" } as const;
