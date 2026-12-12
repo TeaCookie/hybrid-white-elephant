@@ -176,11 +176,36 @@ describe("engine: appointing helpers", () => {
     });
   });
 
+  it("rejects appointing the host member seat as a helper", () => {
+    const hostActor: Actor = { memberId: "host-account", role: "host", hostMemberId: "host-seat" };
+    expect(run({ type: "AppointHelper", memberId: "host-seat" }, hostActor, [created])).toEqual({
+      ok: false, reason: "host-cannot-be-helper",
+    });
+  });
+
   it("rejects appointing the same helper twice", () => {
     const history: GameEvent[] = [created, { type: "HelperAppointed", memberId: "helper-2", at }];
     expect(run(appointHelper2, host, history)).toEqual({
       ok: false,
       reason: "already-helper",
+    });
+  });
+});
+
+describe("engine: host member-seat actions", () => {
+  it("uses the host member seat for turn ownership while preserving the host account identity", () => {
+    const history: GameEvent[] = [
+      created,
+      { type: "GiftRegistered", number: 1, label: "Gift 1", broughtBy: "host-seat", photoKey: "host-photo", altText: "", at },
+      { type: "GiftRegistered", number: 2, label: "Gift 2", broughtBy: "player-2", photoKey: "player-photo", altText: "", at },
+      { type: "DrawRun", seed: "seed", order: ["host-seat", "player-2"], overridden: false, at },
+      { type: "TurnStarted", memberId: "host-seat", at },
+    ];
+    const hostActor: Actor = { memberId: "host-account", role: "host", hostMemberId: "host-seat" };
+
+    expect(run({ type: "PickGift", giftNumber: 1 }, hostActor, history)).toEqual({
+      ok: true,
+      events: [{ type: "GiftPicked", memberId: "host-seat", giftNumber: 1, at }],
     });
   });
 });

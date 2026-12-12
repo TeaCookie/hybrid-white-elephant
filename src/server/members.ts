@@ -84,6 +84,11 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       : await deps.db.select().from(members).where(and(eq(members.gameId, gameId), eq(members.emailHash, emailHash)));
     if (!member) throw new Error("member lookup returned no row");
 
+    // The host already owns this seat through their host account; never send them a second invite.
+    if (member.hostId) {
+      results.push({ email: address, status: "already-joined" });
+      continue;
+    }
     if (member.claimedAt) {
       results.push({ email: address, status: "already-joined" });
       continue;
@@ -114,7 +119,13 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       member,
       "invite",
       `You are invited to ${gameName}`,
-      `You have been invited to take part in a white elephant gift exchange, "${gameName}".\n\nOpen this link and choose Continue to take your seat. You have 14 days to do that:\n\n${deps.baseUrl}/invite?token=${token}\n\n${DO_NOT_FORWARD} To sign in on another device later, open the same link there and we will email you a code.`,
+      `You have been invited to take part in a white elephant gift exchange, "${gameName}".
+
+Open this link and choose Continue to take your seat. You have 14 days to do that:
+
+${deps.baseUrl}/invite?token=${token}
+
+${DO_NOT_FORWARD} To sign in on another device later, open the same link there and we will email you a code.`,
     );
     results.push({ email: address, status: !sent ? "not-sent" : created ? "invited" : "resent" });
   }
@@ -266,7 +277,9 @@ export async function requestSignInCode(deps: Deps, request: Request): Promise<R
         member,
         "sign-in-code",
         "Your sign-in code",
-        `Your sign-in code is: ${code}\n\nIt expires in 10 minutes. Enter it on the device you want to sign in on. If you did not ask for it, ignore this email: nobody can sign in without it.`,
+        `Your sign-in code is: ${code}
+
+It expires in 10 minutes. Enter it on the device you want to sign in on. If you did not ask for it, ignore this email: nobody can sign in without it.`,
       );
     }
   }
@@ -371,7 +384,13 @@ export async function rotateLink(deps: Deps, hostId: string, gameId: string, mem
     member,
     "new-link",
     `Your new link for ${gameName}`,
-    `The host has replaced your personal link for "${gameName}". The old link, and any device signed in with it, no longer works.\n\nOpen this new link and choose Continue to take your seat again:\n\n${deps.baseUrl}/invite?token=${token}\n\n${DO_NOT_FORWARD}`,
+    `The host has replaced your personal link for "${gameName}". The old link, and any device signed in with it, no longer works.
+
+Open this new link and choose Continue to take your seat again:
+
+${deps.baseUrl}/invite?token=${token}
+
+${DO_NOT_FORWARD}`,
   );
   return json({ status: "rotated", emailed });
 }
@@ -492,7 +511,7 @@ export async function getMe(deps: Deps, request: Request): Promise<Response> {
   if (!me) return json({ error: "not-signed-in" }, 401);
   const board = deriveBoard(await loadHistory(deps.db, me.gameId));
   const roster = await deps.db
-    .select({ id: members.id, displayName: members.displayName, plays: members.plays })
+    .select({ id: members.id, displayName: members.displayName, plays: members.plays, host: isNotNull(members.hostId) })
     .from(members)
     .where(and(eq(members.gameId, me.gameId), isNull(members.removedAt), isNotNull(members.displayName)))
     .orderBy(asc(members.createdAt), asc(members.id));
@@ -560,6 +579,7 @@ export async function listMembers(deps: Deps, hostId: string, gameId: string): P
   return json({
     members: rows.map((m) => ({
       id: m.id,
+      host: m.hostId !== null,
       email: m.emailCiphertext ? decryptEmail(deps.emailKeys, m.emailCiphertext) : null,
       displayName: m.displayName,
       plays: m.plays,
@@ -596,17 +616,19 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
     if (!game) return { kind: "not-found" } as const;
     if (!UUID.test(memberId)) return { kind: "unknown-member" } as const;
     const [member] = await tx
-      .select({ id: members.id })
+      .select({ id: members.id, hostId: members.hostId })
       .from(members)
       .where(and(eq(members.id, memberId), eq(members.gameId, gameId), isNull(members.removedAt)));
     if (!member) return { kind: "unknown-member" } as const;
+    if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;
 
+    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));
     const history = await loadHistory(tx, gameId);
     const decision = decide({
       history,
       command: { type: "AppointHelper", memberId },
       version,
-      actor: { memberId: hostId, role: "host" },
+      actor: { memberId: hostId, role: "host", ...(hostSeat ? { hostMemberId: hostSeat.id } : {}) },
       now: deps.now(),
     });
     if (!decision.ok) return { kind: "rejected", decision } as const;
@@ -626,6 +648,8 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
       return json({ error: "not-found" }, 404);
     case "unknown-member":
       return json({ error: "unknown-member" }, 422);
+    case "host-cannot-be-helper":
+      return json({ error: "host-cannot-be-helper" }, 422);
     case "rejected":
       return rejection(outcome.decision);
     case "saved":

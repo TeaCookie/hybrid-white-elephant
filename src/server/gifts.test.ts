@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { gameEvents, games, hostSessions, hosts, memberSessions, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
 import { SESSION_COOKIE } from "./accounts";
-import { createGame } from "./handlers";
+import { createGame, getHostGame } from "./handlers";
+import { runDraw } from "./draw";
 import { heic, jpeg, png, webp } from "../../tests/photo-fixtures";
 import { getGiftPhoto, listGifts, listMyGifts, registerGift, setGiftAltText } from "./gifts";
 import { appointHelper, getMe, MEMBER_COOKIE } from "./members";
@@ -135,6 +136,33 @@ describe("registering a gift with a photo", () => {
     expect(gift).toMatchObject({ number: 1, label: "Gift 1", altText: "Red box with a bow" });
     expect(photos.keys()).toHaveLength(1);
     expect(photos.keys()[0]).toContain(gameId);
+  });
+
+  it("makes the host a player only when they register their first gift", async () => {
+    const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
+    expect(hostSeat!.plays).toBe(false);
+    expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
+    expect(response.status).toBe(201);
+    const [joined] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
+    expect(joined!.plays).toBe(true);
+    expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+  });
+
+  it("appends the host to the remaining turn queue when their first gift is registered after the draw", async () => {
+    await registered(hostCookie, { broughtBy: ada.id });
+    await registered(hostCookie, { broughtBy: bob.id });
+    await registered(hostCookie, { broughtBy: helper.id });
+    const before = await (await getHostGame(deps, hostId, gameId)).json();
+    expect((await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "host-late-join", version: before.board.version }))).status).toBe(200);
+
+    const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
+    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
+    expect(response.status).toBe(201);
+    const after = await (await getHostGame(deps, hostId, gameId)).json();
+    expect(after.board.draw.order).toContain(hostSeat!.id);
+    expect(after.board.waiting).toContain(hostSeat!.id);
+    expect((await deps.db.select().from(members).where(eq(members.id, hostSeat!.id)))[0]!.plays).toBe(true);
   });
 
   it("lets a helper register gifts, numbering them in order", async () => {
@@ -301,8 +329,9 @@ describe("brought-by is hidden from players", () => {
   it("lists the playing members for the host and helpers to choose from", async () => {
     for (const cookie of [hostCookie, helper.cookie]) {
       const { players } = await (await list(cookie)).json();
-      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
-      expect(Object.keys(players[0]).sort()).toEqual(["displayName", "id"]);
+      const expected = cookie === hostCookie ? ["Ada", "Bob", "Hana", "Host"] : ["Ada", "Bob", "Hana"];
+      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(expected.sort());
+      expect(Object.keys(players[0]).sort()).toEqual(["displayName", "host", "id"]);
     }
   });
 

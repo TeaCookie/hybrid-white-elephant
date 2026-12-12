@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type GameEvent, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
@@ -30,7 +30,10 @@ export async function accessTo(deps: Deps, request: Request, gameId: string, act
     .where(eq(games.id, gameId));
   if (!game || (activeOnly && game.endedAt !== null)) return json({ error: "not-found" }, 404);
 
-  if (host && game.hostId === host.id) return { role: "host", memberId: host.id };
+  if (host && game.hostId === host.id) {
+    const [hostSeat] = await deps.db.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, host.id)));
+    return { role: "host", memberId: host.id, ...(hostSeat ? { hostMemberId: hostSeat.id } : {}) };
+  }
   if (member && member.gameId === gameId) {
     const board = deriveBoard(await loadHistory(deps.db, gameId));
     return { role: board.helpers.includes(member.id) ? "helper" : "player", memberId: member.id };
@@ -126,10 +129,10 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         .for("update");
       if (!game) return { kind: "not-found" } as const;
       const [brought] = await tx
-        .select({ id: members.id })
+        .select({ id: members.id, plays: members.plays, hostId: members.hostId })
         .from(members)
-        .where(and(eq(members.id, broughtBy), eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)));
-      if (!brought) return { kind: "unknown-member" } as const;
+        .where(and(eq(members.id, broughtBy), eq(members.gameId, gameId), isNull(members.removedAt)));
+      if (!brought || (!brought.plays && brought.id !== access.hostMemberId)) return { kind: "unknown-member" } as const;
 
       const history = await loadHistory(tx, gameId);
       const decision = decide({
@@ -140,10 +143,29 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         now: deps.now(),
       });
       if (!decision.ok) return { kind: "rejected", decision } as const;
+
+      let events = [...decision.events];
+      const afterGift = [...history, ...events];
+      // If the host joins after the turn order exists, append their one player entry to the remaining queue.
+      if (brought.id === access.hostMemberId && !brought.plays && deriveBoard(afterGift).draw) {
+        const joined = decide({
+          history: afterGift,
+          command: { type: "AddPlayer", memberId: brought.id },
+          version: afterGift.length,
+          actor: access,
+          now: deps.now(),
+        });
+        if (!joined.ok) return { kind: "rejected", decision: joined } as const;
+        events = [...events, ...joined.events];
+      }
       await tx.insert(gameEvents).values(
-        decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
+        events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
       );
-      const gift = registeredGifts([...history, ...decision.events]).find((g) => g.photoKey === photoKey);
+      // The host seat becomes a player only when the host registers their first gift.
+      if (brought.id === access.hostMemberId && !brought.plays) {
+        await tx.update(members).set({ plays: true }).where(eq(members.id, brought.id));
+      }
+      const gift = registeredGifts([...history, ...events]).find((g) => g.photoKey === photoKey);
       if (!gift) throw new Error("registered gift missing from its own history");
       return { kind: "saved", gift } as const;
     });
@@ -171,9 +193,9 @@ export async function listGifts(deps: Deps, request: Request, gameId: string): P
 
   const history = await loadHistory(deps.db, gameId);
   const players = await deps.db
-    .select({ id: members.id, displayName: members.displayName })
+    .select({ id: members.id, displayName: members.displayName, host: isNotNull(members.hostId) })
     .from(members)
-    .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)))
+    .where(and(eq(members.gameId, gameId), isNull(members.removedAt), access.hostMemberId ? or(eq(members.plays, true), eq(members.id, access.hostMemberId)) : eq(members.plays, true)))
     .orderBy(asc(members.createdAt), asc(members.id));
 
   const names = new Map(players.map((p) => [p.id, p.displayName]));

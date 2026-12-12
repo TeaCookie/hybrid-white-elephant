@@ -11,7 +11,7 @@ type Gift = {
   /** Only the host is sent this. */
   broughtBy?: { id: string; displayName: string | null };
 };
-type Player = { id: string; displayName: string | null };
+type Player = { id: string; displayName: string | null; host?: boolean };
 type View = "loading" | "staff" | "player" | "signed-out" | "missing";
 
 /** Signed photo links last 15 minutes, so the list is fetched again well before they lapse. */
@@ -126,7 +126,7 @@ export function GiftsClient({ gameId }: { gameId: string }) {
               </option>
               {players.map((p, i) => (
                 <option key={p.id} value={p.id}>
-                  {p.displayName ?? `Player ${i + 1} (not joined yet)`}
+                  {p.host ? `${p.displayName ?? "Host"} (host)` : p.displayName ?? `Player ${i + 1} (not joined yet)`}
                 </option>
               ))}
             </select>

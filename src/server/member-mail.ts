@@ -7,7 +7,7 @@ import { describeError } from "./handlers";
 import { decryptEmail, optOutToken, type OptOutKind } from "./member-crypto";
 
 /** The part of a member row the mailer needs. */
-export type Mailable = { id: string; gameId: string; emailCiphertext: string | null; emailsStoppedAt: Date | null };
+export type Mailable = { id: string; gameId: string; emailCiphertext: string | null; emailsStoppedAt: Date | null; hostId?: string | null };
 
 export function optOutLink(deps: Deps, kind: OptOutKind, memberId: string): string {
   const token = optOutToken(deps.emailKeys, kind, memberId);
@@ -52,7 +52,7 @@ function claimSend(deps: Deps, gameId: string, kind: EmailKind, dedupeKey: strin
 }
 
 /**
- * Sends one email to a member. Every email ends with both opt-out links and the privacy notice.
+ * Sends one email to a member. Every email ends with the applicable opt-out links and the privacy notice.
  * Nothing is sent once the member has stopped emails or removed themselves, when the game has this type switched off,
  * or when the daily budget has no room for it. An email with a `dedupeKey` is sent at most once; if the provider
  * refuses it, the claim is dropped so a later check can try again. Returns whether it was sent.
@@ -70,7 +70,7 @@ export async function sendToMember(
   const footer = [
     "--",
     `To stop all emails for this game, open: ${optOutLink(deps, "stop-emails", member.id)}`,
-    `To remove me and delete my email now, open: ${optOutLink(deps, "remove-me", member.id)}`,
+    ...(member.hostId ? [] : [`To remove me and delete my email now, open: ${optOutLink(deps, "remove-me", member.id)}`]),
     `How we handle your email: ${deps.baseUrl}/privacy`,
   ].join("\n");
 

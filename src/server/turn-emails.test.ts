@@ -1,12 +1,13 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { sql } from "drizzle-orm";
-import { emailSends, memberInvites, type EmailKind } from "@/db/schema";
+import { eq, sql } from "drizzle-orm";
+import { emailSends, memberInvites, members, type EmailKind } from "@/db/schema";
 import { jsonRequest } from "../../tests/support";
 import { createGameFixture } from "../../tests/game-fixture";
 import { runDailyJob } from "./daily";
 import { getEmailFlags, setEmailFlags } from "./email-flags";
 import { DAILY_SEND_LIMIT, SIGN_IN_CODE_RESERVE, YOUR_TURN_RESERVE } from "./email-policy";
 import { inviteMembers, requestSignInCode } from "./members";
+import { sendToMember } from "./member-mail";
 import { hashToken } from "./passwords";
 
 // Tuesday 9:00 UTC: the first reminder is Wednesday 08:00 and the first deadline Wednesday 17:00.
@@ -37,6 +38,21 @@ async function alreadySent(n: number, kind: EmailKind = "invite") {
 }
 
 describe("the turn email", () => {
+  it("routes the host through their member seat once and applies member email preferences", async () => {
+    const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, fixture.hostId));
+    expect(hostSeat).toBeTruthy();
+    expect(await sendToMember(deps, hostSeat!, "your-turn", "Host turn", "It is your turn.", { dedupeKey: "host-turn:1" })).toBe(true);
+    expect(await sendToMember(deps, hostSeat!, "your-turn", "Host turn", "It is your turn.", { dedupeKey: "host-turn:1" })).toBe(false);
+    expect(email.sent).toHaveLength(1);
+    expect(email.sent[0]!.to).toBe("host@example.com");
+    expect(email.sent[0]!.text).toContain("stop all emails for this game");
+    expect(email.sent[0]!.text).not.toContain("remove me and delete my email");
+    await deps.db.update(members).set({ emailsStoppedAt: deps.now() }).where(eq(members.id, hostSeat!.id));
+    const [stoppedHostSeat] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
+    expect(await sendToMember(deps, stoppedHostSeat!, "your-turn", "Host turn", "It is your turn.", { dedupeKey: "host-turn:2" })).toBe(false);
+    expect(email.sent).toHaveLength(1);
+  });
+
   it("goes to the first player at the draw, with the deadline in the game's timezone", async () => {
     await fixture.startGame();
 

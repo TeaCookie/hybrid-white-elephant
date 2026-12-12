@@ -43,6 +43,13 @@ async function invite(body: unknown, host = hostId, game = gameId) {
 }
 
 describe("inviting players by email", () => {
+  it("does not create or invite a second seat when the host invites their own address", async () => {
+    const response = await invite({ permissionToInvite: true, emails: ["HOST@example.com"] });
+    expect((await response.json()).results).toEqual([{ email: "host@example.com", status: "already-joined" }]);
+    expect((await deps.db.select().from(members)).filter((row) => row.hostId === hostId)).toHaveLength(1);
+    expect(email.sent).toEqual([]);
+  });
+
   it("sends each address an invite whose link needs a Continue step and carries both opt-out links and the privacy notice", async () => {
     const response = await invite({ permissionToInvite: true, emails: ["Ada@Example.com", "bob@example.com"] });
 
@@ -93,7 +100,7 @@ describe("inviting players by email", () => {
   it("stores each address encrypted with a keyed hash, and nowhere in plaintext", async () => {
     await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
 
-    const rows = await deps.db.select().from(members);
+    const rows = (await deps.db.select().from(members)).filter((row) => row.hostId === null);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.emailCiphertext).toBeTruthy();
     expect(rows[0]!.emailHash).toMatch(/^[0-9a-f]{64}$/);
@@ -119,7 +126,7 @@ describe("inviting players by email", () => {
     const again = await invite({ permissionToInvite: true, emails: ["ADA@example.com"] });
 
     expect((await again.json()).results).toEqual([{ email: "ada@example.com", status: "resent" }]);
-    expect(await deps.db.select().from(members)).toHaveLength(1);
+    expect((await deps.db.select().from(members)).filter((row) => row.hostId === null)).toHaveLength(1);
     expect(email.sent).toHaveLength(2);
     const token = (m: { text: string }) => /invite\?token=([\w-]+)/.exec(m.text)![1];
     expect(token(email.sent[0]!)).not.toBe(token(email.sent[1]!));
@@ -128,7 +135,7 @@ describe("inviting players by email", () => {
   it("can invite a non-playing member", async () => {
     await invite({ permissionToInvite: true, emails: ["helper@example.com"], plays: false });
 
-    expect((await deps.db.select().from(members))[0]!.plays).toBe(false);
+    expect((await deps.db.select().from(members)).find((row) => row.hostId === null)!.plays).toBe(false);
   });
 
   it("is only for the host of an existing game", async () => {
@@ -187,7 +194,7 @@ describe("claiming a seat from the invite link", () => {
       expect(preview.status).toBe(200);
       expect(await preview.json()).toEqual({ gameName: "Office exchange" });
     }
-    expect(await deps.db.select().from(members)).toMatchObject([{ claimedAt: null }]);
+    expect((await deps.db.select().from(members)).filter((row) => row.hostId === null)).toMatchObject([{ claimedAt: null }]);
 
     const claimed = await claim(token);
     expect(claimed.status).toBe(200);
@@ -637,7 +644,7 @@ describe("the host renaming a player", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ displayName: "Ada Lovelace" });
     expect((await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json()).displayName).toBe("Ada Lovelace");
-    expect((await (await listMembers(deps, hostId, gameId)).json()).members[0].displayName).toBe("Ada Lovelace");
+    expect((await (await listMembers(deps, hostId, gameId)).json()).members.find((m: { email: string | null }) => m.email === "ada@example.com").displayName).toBe("Ada Lovelace");
   });
 
   it("can name someone who has not chosen a name, or has not even joined", async () => {
@@ -741,8 +748,9 @@ describe("what a member sees", () => {
 
     expect(me).toMatchObject({ displayName: "Ada", plays: true, helper: false, game: { id: gameId, board: { name: "Office exchange" } } });
     expect(me.members).toEqual([
-      { id: expect.any(String), displayName: "Ada", plays: true, helper: false },
-      { id: expect.any(String), displayName: "Bob", plays: true, helper: false },
+      { id: expect.any(String), displayName: "Host", plays: false, host: true, helper: false },
+      { id: expect.any(String), displayName: "Ada", plays: true, host: false, helper: false },
+      { id: expect.any(String), displayName: "Bob", plays: true, host: false, helper: false },
     ]);
     expect(JSON.stringify(me)).not.toMatch(/@example\.com/);
   });
@@ -769,7 +777,7 @@ describe("opting out from an email", () => {
     const again = await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
     expect((await again.json()).results).toEqual([{ email: "ada@example.com", status: "emails-stopped" }]);
     expect(email.sent).toEqual([]);
-    expect((await deps.db.select().from(members))[0]!.emailsStoppedAt).not.toBeNull();
+    expect((await deps.db.select().from(members)).find((row) => row.hostId === null)!.emailsStoppedAt).not.toBeNull();
   });
 
   it("'remove me and delete my email now' erases the address, ends the session and frees the name", async () => {
@@ -779,7 +787,7 @@ describe("opting out from an email", () => {
     const response = await optOutRequest(params);
 
     expect(response.status).toBe(200);
-    const [row] = await deps.db.select().from(members);
+    const row = (await deps.db.select().from(members)).find((item) => item.hostId === null);
     expect(row).toMatchObject({ emailCiphertext: null, emailHash: null, displayName: null, displayNameKey: null });
     expect(row!.removedAt).not.toBeNull();
     expect((await getMe(deps, asMember(cookie, "/api/me", "GET"))).status).toBe(401);
@@ -809,7 +817,7 @@ describe("opting out from an email", () => {
     ]) {
       expect((await optOutRequest(body)).status).toBe(400);
     }
-    expect((await deps.db.select().from(members))[0]).toMatchObject({ emailsStoppedAt: null, removedAt: null });
+    expect((await deps.db.select().from(members)).find((row) => row.hostId === null)).toMatchObject({ emailsStoppedAt: null, removedAt: null });
   });
 });
 
@@ -822,8 +830,9 @@ describe("the host's view of members", () => {
 
     expect(response.status).toBe(200);
     expect((await response.json()).members).toEqual([
-      { id: expect.any(String), email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
-      { id: expect.any(String), email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: true, email: "host@example.com", displayName: "Host", plays: false, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: false, email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: false, email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
     ]);
     const [other] = await deps.db
       .insert(hosts)
@@ -838,17 +847,24 @@ describe("the host's view of members", () => {
     await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
     await optOutRequest(linkParams(email.sent[0]!, "remove-me"));
 
-    expect((await (await listMembers(deps, hostId, gameId)).json()).members).toEqual([]);
+    expect((await (await listMembers(deps, hostId, gameId)).json()).members.map((m: { host: boolean }) => m.host)).toEqual([true]);
   });
 });
 
 describe("appointing helpers", () => {
   async function memberIds() {
-    return (await (await listMembers(deps, hostId, gameId)).json()).members.map((m: { id: string }) => m.id) as string[];
+    return (await (await listMembers(deps, hostId, gameId)).json()).members.filter((m: { host: boolean }) => !m.host).map((m: { id: string }) => m.id) as string[];
   }
   function appoint(memberId: string, version: number, host = hostId) {
     return appointHelper(deps, host, gameId, jsonRequest(`/api/games/${gameId}/helpers`, "POST", { memberId, version }));
   }
+
+  it("rejects appointing the host seat as a helper", async () => {
+    const [hostSeat] = await deps.db.select({ id: members.id }).from(members).where(eq(members.hostId, hostId));
+    const response = await appoint(hostSeat!.id, 1);
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "host-cannot-be-helper" });
+  });
 
   it("lets the host appoint any member, playing or not, even one who has not joined yet", async () => {
     await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
@@ -883,7 +899,7 @@ describe("appointing helpers", () => {
     const me = await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json();
 
     expect(me.helper).toBe(true);
-    expect(me.members[0].helper).toBe(true);
+    expect(me.members.find((m: { id: string }) => m.id === ada).helper).toBe(true);
     expect(JSON.stringify(me)).not.toContain("@");
   });
 
