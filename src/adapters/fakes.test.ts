@@ -71,4 +71,15 @@ describe("FakePhotoStorage keys", () => {
 
     expect(photos.keys()).toEqual(["b"]);
   });
+
+  it("deletes every photo of one game and no other", async () => {
+    const photos = new FakePhotoStorage();
+    await photos.put("games/1/a.jpg", new Uint8Array([1]), "image/jpeg");
+    await photos.put("games/1/b.jpg", new Uint8Array([2]), "image/jpeg");
+    await photos.put("games/12/c.jpg", new Uint8Array([3]), "image/jpeg");
+
+    await photos.deleteGame("1");
+
+    expect(photos.keys()).toEqual(["games/12/c.jpg"]);
+  });
 });

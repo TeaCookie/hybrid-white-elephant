@@ -1,9 +1,10 @@
 import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
-import { decide, deriveBoard, type Board, type Command, type Decision, type GameEvent, type Rules } from "@/engine";
+import { decide, deriveBoard, type Command, type Decision, type GameEvent, type Rules } from "@/engine";
 import type { Db } from "@/db/client";
 import { gameEvents, games, hosts, members } from "@/db/schema";
 import { emailLookupHash, encryptEmail } from "./member-crypto";
 import type { Deps } from "./deps";
+import { ownGame } from "./own-game";
 
 /** A host may have this many games running at once. A game that has ended no longer counts. */
 export const MAX_ACTIVE_GAMES = 3;
@@ -164,7 +165,7 @@ export async function updateRules(deps: Deps, hostId: string, gameId: string, re
     const [game] = await tx
       .select({ id: games.id })
       .from(games)
-      .where(and(eq(games.id, gameId), eq(games.hostId, hostId)))
+      .where(ownGame(hostId, gameId))
       .for("update");
     if (!game) return { kind: "not-found" } as const;
 
@@ -199,22 +200,23 @@ export async function updateRules(deps: Deps, hostId: string, gameId: string, re
   }
 }
 
-/** The signed-in host's own games, oldest first. `active` games count toward the limit of three. */
+/** The signed-in host's own games, oldest first. `active` games count toward the limit of three. A purged game is its stub. */
 export async function listGames(deps: Deps, hostId: string): Promise<Response> {
   const rows = await deps.db
-    .select({ id: games.id, endedAt: games.endedAt, createdAt: games.createdAt })
+    .select({ id: games.id, endedAt: games.endedAt, createdAt: games.createdAt, purgedAt: games.purgedAt, stubName: games.stubName })
     .from(games)
     .where(eq(games.hostId, hostId))
     .orderBy(asc(games.createdAt), asc(games.id));
 
   const listed = await Promise.all(
     rows.map(async (row) => {
-      const board: Board = deriveBoard(await loadHistory(deps.db, row.id));
+      const name = row.purgedAt ? row.stubName : deriveBoard(await loadHistory(deps.db, row.id)).name;
       return {
         id: row.id,
-        name: board.name,
+        name,
         active: row.endedAt === null,
         createdAt: row.createdAt.toISOString(),
+        endedAt: row.endedAt?.toISOString() ?? null,
       };
     }),
   );
@@ -227,7 +229,7 @@ export async function getHostGame(deps: Deps, hostId: string, id: string): Promi
   const [game] = await deps.db
     .select({ id: games.id })
     .from(games)
-    .where(and(eq(games.id, id), eq(games.hostId, hostId)));
+    .where(ownGame(hostId, id));
   if (!game) return json({ error: "not-found" }, 404);
   const history = await loadHistory(deps.db, id);
   return json({ id, board: deriveBoard(history) });

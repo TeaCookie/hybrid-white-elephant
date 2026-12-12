@@ -5,6 +5,7 @@ import { runClockLocked } from "./clock";
 import type { Deps } from "./deps";
 import { describeError } from "./handlers";
 import { json } from "./http";
+import { purgeEndedGames } from "./purge";
 import { sendTurnEmails } from "./turn-emails";
 
 /**
@@ -23,13 +24,13 @@ function authorised(secret: string | undefined, request: Request): boolean {
 
 /**
  * The single daily scheduled job, which covers games nobody has looked at: for every active game it records the
- * reminder or sweeps the overdue turn, then sends what the current turn's holder is still owed. Running it again, or
- * twice at once, changes nothing more. One game's failure does not stop the others; any failure makes the answer a 500.
+ * reminder or sweeps the overdue turn, then sends what the current turn's holder is still owed. It also purges games
+ * that ended 7 days ago. Running it again, or twice at once, changes nothing more. One game's failure does not stop the others; any failure makes the answer a 500.
  */
 export async function runDailyJob(deps: Deps, request: Request): Promise<Response> {
   if (!authorised(deps.cronSecret, request)) return json({ error: "not-authorised" }, 401);
   const active = await deps.db.select({ id: games.id }).from(games).where(isNull(games.endedAt)).orderBy(asc(games.createdAt));
-  let failed = 0;
+  let failed = await purgeEndedGames(deps);
   for (const { id } of active) {
     try {
       await runClockLocked(deps.db, id, deps.now(), { reminderLeadMs: REMINDER_LEAD_MS });
