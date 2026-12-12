@@ -192,6 +192,24 @@ describe("engine: appointing helpers", () => {
   });
 });
 
+describe("engine: host member-seat actions", () => {
+  it("uses the host member seat for turn ownership while preserving the host account identity", () => {
+    const history: GameEvent[] = [
+      created,
+      { type: "GiftRegistered", number: 1, label: "Gift 1", broughtBy: "host-seat", photoKey: "host-photo", altText: "", at },
+      { type: "GiftRegistered", number: 2, label: "Gift 2", broughtBy: "player-2", photoKey: "player-photo", altText: "", at },
+      { type: "DrawRun", seed: "seed", order: ["host-seat", "player-2"], overridden: false, at },
+      { type: "TurnStarted", memberId: "host-seat", at },
+    ];
+    const hostActor: Actor = { memberId: "host-account", role: "host", hostMemberId: "host-seat" };
+
+    expect(run({ type: "PickGift", giftNumber: 1 }, hostActor, history)).toEqual({
+      ok: true,
+      events: [{ type: "GiftPicked", memberId: "host-seat", giftNumber: 1, at }],
+    });
+  });
+});
+
 describe("engine: board derived from the event log", () => {
   it("is empty before anything has happened", () => {
     expect(deriveBoard([])).toEqual({
