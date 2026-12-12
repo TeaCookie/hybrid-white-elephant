@@ -3,6 +3,6 @@ export interface PhotoStorage {
   put(key: string, bytes: Uint8Array, contentType: string): Promise<void>;
   get(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
-  /** Deletes every photo of one game, including any that no event points to. */
+  /** Deletes every photo of one game (every key starting `games/<game id>/`), including any that no event points to. */
   deleteGame(gameId: string): Promise<void>;
 }

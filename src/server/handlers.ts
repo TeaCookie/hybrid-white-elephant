@@ -217,6 +217,7 @@ export async function listGames(deps: Deps, hostId: string): Promise<Response> {
         active: row.endedAt === null,
         createdAt: row.createdAt.toISOString(),
         endedAt: row.endedAt?.toISOString() ?? null,
+        purged: row.purgedAt !== null,
       };
     }),
   );

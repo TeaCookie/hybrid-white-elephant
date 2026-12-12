@@ -1,12 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import type { FakePhotoStorage } from "@/adapters/fake-photo-storage";
+import { members } from "@/db/schema";
 import { createGameFixture } from "../../tests/game-fixture";
 import { jsonRequest } from "../../tests/support";
 import { runDailyJob } from "./daily";
 import { getEmailFlags } from "./email-flags";
 import { endGame, getReveal } from "./ending";
 import { createGame, getHostGame, listGames, updateRules } from "./handlers";
+import { sendToMember } from "./member-mail";
 import { claimInvite, emailsSentToday, inviteMembers, listMembers, requestSignInCode } from "./members";
 
 const START = new Date("2026-12-08T09:00:00Z");
@@ -81,7 +83,7 @@ describe("purge", () => {
     after(7 * DAY);
     await runJob();
     expect(await stubs()).toEqual([
-      { id: game.gameId, name: "Office exchange", active: false, createdAt: expect.any(String), endedAt: START.toISOString() },
+      { id: game.gameId, name: "Office exchange", active: false, createdAt: expect.any(String), endedAt: START.toISOString(), purged: true },
     ]);
   });
 
@@ -102,6 +104,22 @@ describe("purge", () => {
     }
     expect((await getReveal(deps, get(game.ada.cookie), game.gameId)).status).toBe(401);
     expect(await rowCounts(["game_events"])).toEqual({ game_events: 0 });
+  });
+
+  it("tells a stub from a game that has ended but still has its data", async () => {
+    await playAndEnd();
+    expect((await stubs())[0].purged).toBe(false);
+  });
+
+  it("sends and records no email that was still on its way when the game was purged", async () => {
+    await playAndEnd();
+    const [member] = await deps.db.select().from(members).where(eq(members.id, game.ada.id));
+    after(7 * DAY);
+    await runJob();
+    game.email.reset();
+    expect(await sendToMember(deps, member!, "sign-in-code", "Your sign-in code", "123456")).toBe(false);
+    expect(game.email.sent).toEqual([]);
+    expect(await rowCounts(["email_sends"])).toEqual({ email_sends: 0 });
   });
 
   it("changes nothing when the job runs again", async () => {
