@@ -1522,7 +1522,7 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
     }
     case "PassFinalSwap": {
       if (finalSwapTurn(board) !== playerId) return { ok: false, reason: "not-your-turn" };
-      return { ok: true, events: [{ type: "FinalSwapPassed", memberId: actor.memberId, at }] };
+      return { ok: true, events: [{ type: "FinalSwapPassed", memberId: playerId, at }] };
     }
     case "OpenUnclaimedGift": {
       if (!board.regularTurnsOver) return { ok: false, reason: "turns-not-over" };
