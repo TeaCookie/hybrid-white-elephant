@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type GameEvent, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
@@ -178,7 +178,7 @@ export async function listGifts(deps: Deps, request: Request, gameId: string): P
 
   const history = await loadHistory(deps.db, gameId);
   const players = await deps.db
-    .select({ id: members.id, displayName: members.displayName })
+    .select({ id: members.id, displayName: members.displayName, host: isNotNull(members.hostId) })
     .from(members)
     .where(and(eq(members.gameId, gameId), isNull(members.removedAt), access.hostMemberId ? or(eq(members.plays, true), eq(members.id, access.hostMemberId)) : eq(members.plays, true)))
     .orderBy(asc(members.createdAt), asc(members.id));
