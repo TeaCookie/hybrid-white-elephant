@@ -579,6 +579,7 @@ export async function listMembers(deps: Deps, hostId: string, gameId: string): P
   return json({
     members: rows.map((m) => ({
       id: m.id,
+      host: m.hostId !== null,
       email: m.emailCiphertext ? decryptEmail(deps.emailKeys, m.emailCiphertext) : null,
       displayName: m.displayName,
       plays: m.plays,
