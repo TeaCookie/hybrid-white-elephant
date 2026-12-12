@@ -43,6 +43,13 @@ async function invite(body: unknown, host = hostId, game = gameId) {
 }
 
 describe("inviting players by email", () => {
+  it("does not create or invite a second seat when the host invites their own address", async () => {
+    const response = await invite({ permissionToInvite: true, emails: ["HOST@example.com"] });
+    expect((await response.json()).results).toEqual([{ email: "host@example.com", status: "already-joined" }]);
+    expect((await deps.db.select().from(members)).filter((row) => row.hostId === hostId)).toHaveLength(1);
+    expect(email.sent).toEqual([]);
+  });
+
   it("sends each address an invite whose link needs a Continue step and carries both opt-out links and the privacy notice", async () => {
     const response = await invite({ permissionToInvite: true, emails: ["Ada@Example.com", "bob@example.com"] });
 
