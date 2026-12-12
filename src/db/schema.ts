@@ -1,4 +1,4 @@
-import { bigserial, boolean, customType, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigserial, boolean, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /** A host's account. Only the argon2id hash of the password is ever stored. */
@@ -48,7 +48,9 @@ export const games = pgTable("games", {
   /** The email types the host has switched on or off, by kind. A kind not named here follows its default. */
   emailFlags: jsonb("email_flags").$type<Record<string, boolean>>().notNull().default({}),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (t) => [unique("games_id_host_id").on(t.id, t.hostId)]);
+
+
 
 /** Append-only event log. Board state is always derived from these rows. */
 export const gameEvents = pgTable(
@@ -78,6 +80,8 @@ export const members = pgTable(
     gameId: uuid("game_id")
       .notNull()
       .references(() => games.id, { onDelete: "cascade" }),
+    /** Present only on the unique member seat belonging to this game host account. */
+    hostId: uuid("host_id"),
     emailCiphertext: text("email_ciphertext"),
     emailHash: text("email_hash"),
     /** Whether this member takes turns. A non-playing member can still be a helper. */
@@ -94,6 +98,8 @@ export const members = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    foreignKey({ columns: [t.gameId, t.hostId], foreignColumns: [games.id, games.hostId], name: "members_game_host_fk" }).onDelete("cascade"),
+    uniqueIndex("members_game_host").on(t.gameId).where(sql`${t.hostId} is not null`),
     unique("members_game_email_hash").on(t.gameId, t.emailHash),
     uniqueIndex("members_game_display_name").on(t.gameId, t.displayNameKey).where(sql`${t.displayNameKey} is not null`),
   ],
