@@ -30,7 +30,10 @@ export async function accessTo(deps: Deps, request: Request, gameId: string, act
     .where(eq(games.id, gameId));
   if (!game || (activeOnly && game.endedAt !== null)) return json({ error: "not-found" }, 404);
 
-  if (host && game.hostId === host.id) return { role: "host", memberId: host.id };
+  if (host && game.hostId === host.id) {
+    const [hostSeat] = await deps.db.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, host.id)));
+    return { role: "host", memberId: host.id, ...(hostSeat ? { hostMemberId: hostSeat.id } : {}) };
+  }
   if (member && member.gameId === gameId) {
     const board = deriveBoard(await loadHistory(deps.db, gameId));
     return { role: board.helpers.includes(member.id) ? "helper" : "player", memberId: member.id };
@@ -126,10 +129,10 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         .for("update");
       if (!game) return { kind: "not-found" } as const;
       const [brought] = await tx
-        .select({ id: members.id })
+        .select({ id: members.id, plays: members.plays, hostId: members.hostId })
         .from(members)
-        .where(and(eq(members.id, broughtBy), eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)));
-      if (!brought) return { kind: "unknown-member" } as const;
+        .where(and(eq(members.id, broughtBy), eq(members.gameId, gameId), isNull(members.removedAt)));
+      if (!brought || (!brought.plays && brought.id !== access.hostMemberId)) return { kind: "unknown-member" } as const;
 
       const history = await loadHistory(tx, gameId);
       const decision = decide({
@@ -143,6 +146,10 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
       await tx.insert(gameEvents).values(
         decision.events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
       );
+      // The host seat becomes a player only when the host registers their first gift.
+      if (brought.id === access.hostMemberId && !brought.plays) {
+        await tx.update(members).set({ plays: true }).where(eq(members.id, brought.id));
+      }
       const gift = registeredGifts([...history, ...decision.events]).find((g) => g.photoKey === photoKey);
       if (!gift) throw new Error("registered gift missing from its own history");
       return { kind: "saved", gift } as const;
