@@ -599,12 +599,15 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
       .select({ id: members.id, hostId: members.hostId })
       .from(members)
       .where(and(eq(members.id, memberId), eq(members.gameId, gameId), isNull(members.removedAt)));
-    if (!member) return { kind: "unknown-member" } as const;\n    if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;\n\n    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));\n    const history = await loadHistory(tx, gameId);
+    if (!member) return { kind: "unknown-member" } as const;
+    if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;
+
+    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));\n    const history = await loadHistory(tx, gameId);
     const decision = decide({
       history,
       command: { type: "AppointHelper", memberId },
       version,
-      actor: { memberId: hostId, role: "host" },
+      actor: { memberId: hostId, role: "host", ...(hostSeat ? { hostMemberId: hostSeat.id } : {}) },
       now: deps.now(),
     });
     if (!decision.ok) return { kind: "rejected", decision } as const;
@@ -624,6 +627,8 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
       return json({ error: "not-found" }, 404);
     case "unknown-member":
       return json({ error: "unknown-member" }, 422);
+    case "host-cannot-be-helper":
+      return json({ error: "host-cannot-be-helper" }, 422);
     case "rejected":
       return rejection(outcome.decision);
     case "saved":
