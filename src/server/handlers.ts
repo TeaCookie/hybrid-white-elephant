@@ -1,7 +1,8 @@
 import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
 import { decide, deriveBoard, type Board, type Command, type Decision, type GameEvent, type Rules } from "@/engine";
 import type { Db } from "@/db/client";
-import { gameEvents, games, hosts } from "@/db/schema";
+import { gameEvents, games, hosts, members } from "@/db/schema";
+import { emailLookupHash, encryptEmail } from "./member-crypto";
 import type { Deps } from "./deps";
 
 /** A host may have this many games running at once. A game that has ended no longer counts. */
@@ -99,7 +100,7 @@ export async function createGame(deps: Deps, hostId: string, request: Request): 
 
   const outcome = await deps.db.transaction(async (tx) => {
     const [host] = await tx
-      .select({ verifiedAt: hosts.emailVerifiedAt })
+      .select({ verifiedAt: hosts.emailVerifiedAt, email: hosts.email })
       .from(hosts)
       .where(eq(hosts.id, hostId))
       .for("update");
@@ -114,6 +115,17 @@ export async function createGame(deps: Deps, hostId: string, request: Request): 
 
     const [game] = await tx.insert(games).values({ hostId }).returning({ id: games.id });
     if (!game) throw new Error("game insert returned no row");
+    // Every game starts with exactly one host member seat. It is not a player until the host registers a gift.
+    await tx.insert(members).values({
+      gameId: game.id,
+      hostId,
+      emailCiphertext: encryptEmail(deps.emailKeys, host.email),
+      emailHash: emailLookupHash(deps.emailKeys, host.email),
+      plays: false,
+      displayName: "Host",
+      displayNameKey: "host",
+      claimedAt: deps.now(),
+    });
     await tx.insert(gameEvents).values(
       events.map((event, index) => ({ gameId: game.id, seq: index + 1, type: event.type, payload: event })),
     );
