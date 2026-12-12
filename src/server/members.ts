@@ -84,7 +84,7 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
       : await deps.db.select().from(members).where(and(eq(members.gameId, gameId), eq(members.emailHash, emailHash)));
     if (!member) throw new Error("member lookup returned no row");
 
-    if (member.claimedAt) {
+    // The host already owns this seat through their host account; never send them a second invite.\n    if (member.hostId) {\n      results.push({ email: address, status: "already-joined" });\n      continue;\n    }\n    if (member.claimedAt) {
       results.push({ email: address, status: "already-joined" });
       continue;
     }
@@ -596,12 +596,10 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
     if (!game) return { kind: "not-found" } as const;
     if (!UUID.test(memberId)) return { kind: "unknown-member" } as const;
     const [member] = await tx
-      .select({ id: members.id })
+      .select({ id: members.id, hostId: members.hostId })
       .from(members)
       .where(and(eq(members.id, memberId), eq(members.gameId, gameId), isNull(members.removedAt)));
-    if (!member) return { kind: "unknown-member" } as const;
-
-    const history = await loadHistory(tx, gameId);
+    if (!member) return { kind: "unknown-member" } as const;\n    if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;\n\n    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));\n    const history = await loadHistory(tx, gameId);
     const decision = decide({
       history,
       command: { type: "AppointHelper", memberId },
