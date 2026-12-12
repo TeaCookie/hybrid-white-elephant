@@ -748,8 +748,9 @@ describe("what a member sees", () => {
 
     expect(me).toMatchObject({ displayName: "Ada", plays: true, helper: false, game: { id: gameId, board: { name: "Office exchange" } } });
     expect(me.members).toEqual([
-      { id: expect.any(String), displayName: "Ada", plays: true, helper: false },
-      { id: expect.any(String), displayName: "Bob", plays: true, helper: false },
+      { id: expect.any(String), displayName: "Host", plays: false, host: true, helper: false },
+      { id: expect.any(String), displayName: "Ada", plays: true, host: false, helper: false },
+      { id: expect.any(String), displayName: "Bob", plays: true, host: false, helper: false },
     ]);
     expect(JSON.stringify(me)).not.toMatch(/@example\.com/);
   });
