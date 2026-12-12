@@ -164,7 +164,8 @@ describe("game ended", () => {
     await end();
 
     const to = email.sent.filter((m) => m.subject.startsWith("The game has ended")).map((m) => m.to);
-    expect(to.sort()).toEqual([...fixture.players.map((p) => p.email), fixture.cy.email].sort());
+    // The host holds a member seat too.
+    expect(to.sort()).toEqual([...fixture.players.map((p) => p.email), fixture.cy.email, "host@example.com"].sort());
   });
 });
 
