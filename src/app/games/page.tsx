@@ -1,20 +1,22 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
-import { listGames } from "@/server/handlers";
+import { listGames, MAX_ACTIVE_GAMES } from "@/server/handlers";
+import type { GameState } from "@/server/host-games";
 import { signedInHost } from "@/server/page-session";
 import { productionDeps } from "@/server/production";
+import { GameStateChip } from "@/ui/game-state";
 import { HostAccount } from "@/ui/host-account";
-import { PageShell, RoleChip } from "@/ui/page-shell";
+import { Card, PageShell, RoleChip } from "@/ui/page-shell";
 
 export const metadata: Metadata = { title: "Your games · Hybrid White Elephant", robots: { index: false } };
 
-/** The part of GET /api/games this page shows. */
-type ListedGame = { id: string; name: string };
+/** The part of GET /api/games this page shows. A purged game is only a stub: a name, with no state or counts. */
+type ListedGame = { id: string; name: string; active: boolean; state?: GameState; players?: number; gifts?: number };
 
-/**
- * Where a signed-in host lands. For now it lists each game by name; the full games list (state, opening a game, the
- * empty state's next step) is its own screen, issue #36.
- */
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Where a signed-in host lands: each game with where it has got to, and the way into it. */
 export default async function GamesPage() {
   const host = await signedInHost();
   if (!host) redirect("/login");
@@ -24,15 +26,40 @@ export default async function GamesPage() {
     <PageShell role={<RoleChip>Host</RoleChip>} account={<HostAccount email={host.email} />}>
       <h1 className="we-display we-page-title">Your games</h1>
       {games.length === 0 ? (
-        <p style={{ margin: 0 }}>You have no games yet.</p>
+        <Card>
+          <div className="we-stack" style={{ gap: 8 }}>
+            <h2 className="we-gift-label">No games yet</h2>
+            <p className="we-muted" style={{ margin: 0 }}>
+              Games you create show up here, with where each one has got to.
+            </p>
+          </div>
+        </Card>
       ) : (
-        <ul className="we-stack" style={{ margin: 0, padding: 0, listStyle: "none" }}>
-          {games.map((game) => (
-            <li key={game.id} className="we-card">
-              <h2 className="we-gift-label">{game.name}</h2>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul role="list" className="we-list">
+            {games.map((game) => (
+              <li key={game.id}>
+                {game.state ? (
+                  <Link href={`/games/${game.id}`} className="we-card we-card-link">
+                    <h2 className="we-gift-label">{game.name}</h2>
+                    <span className="we-small we-muted">
+                      {plural(game.players!, "player")}, {plural(game.gifts!, "gift")}
+                    </span>
+                    <GameStateChip state={game.state} />
+                  </Link>
+                ) : (
+                  <div className="we-card we-card-link">
+                    <h2 className="we-gift-label">{game.name}</h2>
+                    <GameStateChip state="finished" />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="we-small we-muted" style={{ margin: 0 }}>
+            {games.filter((g) => g.active).length} of {MAX_ACTIVE_GAMES} active games used.
+          </p>
+        </>
       )}
     </PageShell>
   );
