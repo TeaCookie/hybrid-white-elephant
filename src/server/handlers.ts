@@ -1,9 +1,10 @@
 import { and, asc, count, eq, isNull, sql } from "drizzle-orm";
-import { decide, deriveBoard, type Command, type Decision, type GameEvent, type Rules } from "@/engine";
+import { decide, deriveBoard, type Board, type Command, type Decision, type GameEvent, type Rules } from "@/engine";
 import type { Db } from "@/db/client";
 import { gameEvents, games, hosts, members } from "@/db/schema";
 import { emailLookupHash, encryptEmail } from "./member-crypto";
 import type { Deps } from "./deps";
+import { gameRoster, gameState } from "./game-roster";
 import { ownGame } from "./own-game";
 
 /** A host may have this many games running at once. A game that has ended no longer counts. */
@@ -200,6 +201,12 @@ export async function updateRules(deps: Deps, hostId: string, gameId: string, re
   }
 }
 
+/** Where a game has got to, and how many are playing with how many gifts. */
+async function summary(deps: Deps, game: { id: string; endedAt: Date | null }, board: Board, history: GameEvent[]) {
+  const seats = await deps.db.select({ id: members.id, removedAt: members.removedAt }).from(members).where(eq(members.gameId, game.id));
+  return { state: gameState(board, game.endedAt), players: gameRoster(board, history, seats).players.length, gifts: board.gifts.length };
+}
+
 /** The signed-in host's own games, oldest first. `active` games count toward the limit of three. A purged game is its stub. */
 export async function listGames(deps: Deps, hostId: string): Promise<Response> {
   const rows = await deps.db
@@ -210,10 +217,13 @@ export async function listGames(deps: Deps, hostId: string): Promise<Response> {
 
   const listed = await Promise.all(
     rows.map(async (row) => {
-      const name = row.purgedAt ? row.stubName : deriveBoard(await loadHistory(deps.db, row.id)).name;
+      // A purged game has no history left: only its stub.
+      const history = row.purgedAt ? null : await loadHistory(deps.db, row.id);
+      const board = history && deriveBoard(history);
       return {
         id: row.id,
-        name,
+        name: board ? board.name : row.stubName,
+        ...(board ? await summary(deps, row, board, history) : {}),
         active: row.endedAt === null,
         createdAt: row.createdAt.toISOString(),
         endedAt: row.endedAt?.toISOString() ?? null,
