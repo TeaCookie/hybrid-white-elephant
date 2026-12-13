@@ -7,7 +7,6 @@ import { games, hostSessions, hosts, members } from "../../src/db/schema";
 import { SESSION_COOKIE } from "../../src/server/accounts";
 import { hashPassword, hashToken } from "../../src/server/passwords";
 import { FakePhotoStorage } from "../../src/adapters/fake-photo-storage";
-import type { Deps } from "../../src/server/deps";
 import { purgeEndedGames } from "../../src/server/purge";
 import { jpeg } from "../photo-fixtures";
 import { databaseUrlFile } from "./database-url";
@@ -39,7 +38,7 @@ export async function purgeAsEndedAt(gameId: string, endedAt: Date): Promise<voi
   const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
   try {
     await db.update(games).set({ endedAt }).where(eq(games.id, gameId));
-    const deps = { db, photos: new FakePhotoStorage(), now: () => new Date() } as unknown as Deps;
+    const deps = { db, photos: new FakePhotoStorage(), now: () => new Date() };
     expect(await purgeEndedGames(deps)).toBe(0);
   } finally {
     await close();

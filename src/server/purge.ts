@@ -7,12 +7,14 @@ import { describeError, loadHistory } from "./handlers";
 /** How long after its end a game keeps its data. */
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 
+type PurgeDeps = Pick<Deps, "db" | "photos" | "now">;
+
 /**
  * Deletes everything about a game except the host's stub (its name and end date). Deleting a member deletes their
  * invite links, sign-in codes and sessions with them; the event log holds the rule versions. Photos go first, so a
  * game is only marked purged once they are gone, and a failure is retried by the next run.
  */
-async function purgeGame(deps: Deps, gameId: string): Promise<void> {
+async function purgeGame(deps: PurgeDeps, gameId: string): Promise<void> {
   await deps.photos.deleteGame(gameId);
   await deps.db.transaction(async (tx) => {
     // Locked and checked again, so a second run at the same moment cannot overwrite the name with nothing.
@@ -31,7 +33,7 @@ async function purgeGame(deps: Deps, gameId: string): Promise<void> {
 }
 
 /** Purges every game that ended at least 7 days ago. One game's failure does not stop the others; returns how many failed. */
-export async function purgeEndedGames(deps: Deps): Promise<number> {
+export async function purgeEndedGames(deps: PurgeDeps): Promise<number> {
   const due = await deps.db
     .select({ id: games.id })
     .from(games)
