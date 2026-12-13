@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectPhoneFriendly } from "./checks";
-import { seedGame, seedHost } from "./seed";
+import { purgeAsEndedAt, seedGame, seedHost } from "./seed";
 
 const PASSWORD = "a long enough password";
 const card = (page: Page, name: string) => page.getByRole("main").getByRole("listitem").filter({ has: page.getByRole("heading", { name }) });
@@ -67,6 +67,25 @@ test.describe("the host's games", () => {
     await expect(page.getByText("In play")).toBeVisible();
     await expect(page.getByRole("link", { name: "See the draw" })).toBeVisible();
     await expectPhoneFriendly(page);
+  });
+
+  test.describe("after cleanup", () => {
+    test.use({ timezoneId: "America/Cambridge_Bay" });
+
+    test("a finished game is left as its name and the date it ended", async ({ page, context }) => {
+      const { gameId } = await seedGame(context, { players: ["Priya", "Sam"], gifts: 2 });
+      // The evening of the 19th where the host is, though already the 20th in UTC.
+      await purgeAsEndedAt(gameId, new Date("2025-12-20T03:00:00Z"));
+      await page.goto("/games");
+
+      const stub = card(page, "Office exchange");
+      await expect(stub).toContainText("Ended 19 December 2025");
+      await expect(stub).toContainText("Finished");
+      await expect(stub).not.toContainText(/player|gift/);
+      await expect(stub.getByRole("link")).toHaveCount(0);
+      await expect(page.getByText("0 of 3 active games used.")).toBeVisible();
+      await expectPhoneFriendly(page);
+    });
   });
 
   test("another host's game is not shown", async ({ page, context, browser }) => {

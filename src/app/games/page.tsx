@@ -5,16 +5,17 @@ import { listGames, MAX_ACTIVE_GAMES } from "@/server/handlers";
 import type { GameState } from "@/server/game-roster";
 import { signedInHost } from "@/server/page-session";
 import { productionDeps } from "@/server/production";
+import { EndedOn } from "@/ui/ended-on";
 import { GameStateChip } from "@/ui/game-state";
 import { HostAccount } from "@/ui/host-account";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
 
 export const metadata: Metadata = { title: "Your games · Hybrid White Elephant", robots: { index: false } };
 
-/** The part of GET /api/games this page shows. A purged game is only a stub: a name, with no state or counts. */
+/** The part of GET /api/games this page shows. A purged game is only a stub: a name and end date, with no state or counts. */
 type ListedGame = { id: string; name: string; active: boolean } & (
   | { purged?: false; state: GameState; players: number; gifts: number }
-  | { purged: true }
+  | { purged: true; endedAt: string }
 );
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -53,6 +54,7 @@ export default async function GamesPage() {
                 ) : (
                   <div className="we-card we-card-link">
                     <h2 className="we-gift-label">{game.name}</h2>
+                    <EndedOn at={game.endedAt} />
                     <GameStateChip state="finished" />
                   </div>
                 )}

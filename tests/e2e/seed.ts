@@ -1,10 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { expect, type BrowserContext } from "@playwright/test";
+import { eq } from "drizzle-orm";
 import { createDb } from "../../src/db/client";
-import { hostSessions, hosts, members } from "../../src/db/schema";
+import { games, hostSessions, hosts, members } from "../../src/db/schema";
 import { SESSION_COOKIE } from "../../src/server/accounts";
 import { hashPassword, hashToken } from "../../src/server/passwords";
+import { FakePhotoStorage } from "../../src/adapters/fake-photo-storage";
+import type { Deps } from "../../src/server/deps";
+import { purgeEndedGames } from "../../src/server/purge";
 import { jpeg } from "../photo-fixtures";
 import { databaseUrlFile } from "./database-url";
 
@@ -22,6 +26,21 @@ export async function seedHost(options: { password: string; verified?: boolean }
       emailVerifiedAt: options.verified === false ? null : new Date(),
     });
     return email;
+  } finally {
+    await close();
+  }
+}
+
+/**
+ * Ends a game at `endedAt`, which must be over 7 days ago, and runs the real purge over it, leaving only the host's
+ * stub. The photos are the running app's to delete, so the purge gets an empty fake here.
+ */
+export async function purgeAsEndedAt(gameId: string, endedAt: Date): Promise<void> {
+  const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
+  try {
+    await db.update(games).set({ endedAt }).where(eq(games.id, gameId));
+    const deps = { db, photos: new FakePhotoStorage(), now: () => new Date() } as unknown as Deps;
+    expect(await purgeEndedGames(deps)).toBe(0);
   } finally {
     await close();
   }
