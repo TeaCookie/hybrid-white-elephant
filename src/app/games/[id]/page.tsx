@@ -82,20 +82,26 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
         <ul role="list" className="we-list">
           {game.players.map((player) => (
             <MemberCard key={player.memberId} name={nameOf(player)}>
-              <Gifts gifts={player.gifts} />
+              {player.gifts.length > 0 ? (
+                <Gifts gifts={player.gifts} />
+              ) : (
+                <p className="we-muted" style={{ margin: 0 }}>
+                  Playing, with no gift registered.
+                </p>
+              )}
             </MemberCard>
           ))}
         </ul>
       )}
 
-      {game.waiting.length > 0 && (
+      {game.withoutGift.length > 0 && (
         <>
-          <h2 className="we-title we-section-title">No gift registered yet ({game.waiting.length})</h2>
+          <h2 className="we-title we-section-title">No gift registered yet ({game.withoutGift.length})</h2>
           <ul role="list" className="we-list">
-            {game.waiting.map((member) => (
+            {game.withoutGift.map((member) => (
               <MemberCard key={member.memberId} name={nameOf(member)}>
                 <p className="we-muted" style={{ margin: 0 }}>
-                  Not playing until a gift is registered.
+                  {member.helperOnly ? "Helping, not playing." : "Not playing until a gift is registered."}
                 </p>
               </MemberCard>
             ))}
@@ -103,11 +109,11 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
         </>
       )}
 
-      {game.left.length > 0 && (
+      {game.otherGifts.length > 0 && (
         <>
-          <h2 className="we-title we-section-title">From people who have left ({game.left.length})</h2>
+          <h2 className="we-title we-section-title">Gifts from people no longer playing ({game.otherGifts.length})</h2>
           <div className="we-card">
-            <Gifts gifts={game.left} />
+            <Gifts gifts={game.otherGifts} />
           </div>
         </>
       )}

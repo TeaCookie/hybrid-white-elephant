@@ -55,6 +55,20 @@ test.describe("the host's games", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Your games" })).toBeVisible();
   });
 
+  test("a drawn game says it is in play", async ({ page, context }) => {
+    const { gameId } = await seedGame(context, { players: ["Priya", "Sam"], gifts: 2 });
+    const { board } = await (await context.request.get(`/api/games/${gameId}`)).json();
+    const drawn = await context.request.post(`/api/games/${gameId}/draw`, { data: { seed: "sleigh-bells", version: board.version } });
+    expect(drawn.status()).toBe(200);
+
+    await page.goto("/games");
+    await expect(card(page, "Office exchange")).toContainText("In play");
+    await page.goto(`/games/${gameId}`);
+    await expect(page.getByText("In play")).toBeVisible();
+    await expect(page.getByRole("link", { name: "See the draw" })).toBeVisible();
+    await expectPhoneFriendly(page);
+  });
+
   test("another host's game is not shown", async ({ page, context, browser }) => {
     const { gameId } = await seedGame(context, { players: ["Priya"], gifts: 1 });
     const stranger = await browser.newContext();

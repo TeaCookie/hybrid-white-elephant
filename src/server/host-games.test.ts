@@ -3,13 +3,26 @@ import { eq } from "drizzle-orm";
 import { games, members } from "@/db/schema";
 import { createGameFixture } from "../../tests/game-fixture";
 import { listGames } from "./handlers";
+import { removePlayer } from "./host-edits";
 import { hostGameHome } from "./host-games";
+import { runDraw } from "./draw";
+import { registerGift } from "./gifts";
+import { jpeg } from "../../tests/photo-fixtures";
+import { jsonRequest } from "../../tests/support";
 
 const game = createGameFixture(new Date("2026-12-08T09:00:00Z"));
 const deps = game.deps;
 
 beforeEach(() => game.reset());
 afterAll(() => game.close());
+
+async function registerFor(broughtBy: string) {
+  const form = new FormData();
+  form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
+  form.set("broughtBy", broughtBy);
+  const request = new Request("http://localhost/x", { method: "POST", headers: { cookie: game.hostCookie }, body: form });
+  expect((await registerGift(deps, request, game.gameId)).status).toBe(201);
+}
 
 const listed = async () => (await (await listGames(deps, game.hostId)).json()).games[0];
 const home = async (hostId = game.hostId) => (await hostGameHome(deps, hostId, game.gameId)).json();
@@ -36,8 +49,8 @@ describe("a game's home for its host", () => {
   it("lists members with no gift apart from players, the host's own seat included", async () => {
     const body = await home();
     expect(body).toMatchObject({ name: "Office exchange", state: "before-draw", players: [] });
-    expect(names(body.waiting)).toEqual(["Host", "Ada", "Bob", "Hana", "Cy"]);
-    expect(body.waiting[0]).toMatchObject({ you: true });
+    expect(names(body.withoutGift)).toEqual(["Host", "Ada", "Bob", "Hana", "Cy"]);
+    expect(body.withoutGift[0]).toMatchObject({ you: true });
   });
 
   it("shows each player with the gifts they brought", async () => {
@@ -49,7 +62,7 @@ describe("a game's home for its host", () => {
     expect(body.players[0].gifts).toEqual([
       expect.objectContaining({ number: 1, label: "Gift 1", opened: false, locked: false, holder: null, photoUrl: expect.stringContaining("/gifts/1/photo?") }),
     ]);
-    expect(body.left).toEqual([]);
+    expect(body.otherGifts).toEqual([]);
   });
 
   it("says who holds an opened gift", async () => {
@@ -68,7 +81,43 @@ describe("a game's home for its host", () => {
 
     const body = await home();
     expect(names(body.players)).toEqual(["Bob", "Hana"]);
-    expect(body.left.map((g: { number: number }) => g.number)).toEqual([1]);
+    expect(body.otherGifts.map((g: { number: number }) => g.number)).toEqual([1]);
+  });
+
+  it("drops a player the host removed, keeping their gift on show and counting them nowhere", async () => {
+    await game.startGame();
+    const removed = game.order[2]!;
+    const body = JSON.stringify({ version: await game.version() });
+    const request = new Request("http://localhost/x", { method: "POST", body });
+    expect((await removePlayer(deps, game.hostId, game.gameId, removed.id, request)).status).toBe(200);
+
+    const seen = await home();
+    expect(names(seen.players)).not.toContain(removed.name);
+    expect(names(seen.withoutGift)).not.toContain(removed.name);
+    expect(seen.otherGifts).toHaveLength(1);
+    expect(await listed()).toMatchObject({ players: 2, gifts: 3 });
+  });
+
+  it("keeps someone who was drawn without a gift among the players", async () => {
+    await game.startGame();
+    await deps.db.insert(members).values({ gameId: game.gameId, displayName: "Dee", displayNameKey: "dee", claimedAt: deps.now() });
+    expect(names((await home()).withoutGift)).toContain("Dee");
+
+    await game.reset();
+    await deps.db.insert(members).values({ gameId: game.gameId, displayName: "Dee", displayNameKey: "dee", claimedAt: deps.now() });
+    const draw = { seed: "sleigh-bells", version: await game.version(), overrideShortGifts: true };
+    for (const bringer of game.players) await registerFor(bringer.id);
+    draw.version = await game.version();
+    expect((await runDraw(deps, game.hostId, game.gameId, jsonRequest("/draw", "POST", draw))).status).toBe(200);
+
+    expect(names((await home()).players)).toContain("Dee");
+    expect(await listed()).toMatchObject({ players: 4, gifts: 3 });
+  });
+
+  it("tells a helper who does not play apart from someone yet to bring a gift", async () => {
+    const cy = (await home()).withoutGift.find((m: { displayName: string }) => m.displayName === "Cy");
+    expect(cy).toMatchObject({ helperOnly: true });
+    expect((await home()).withoutGift[0]).toMatchObject({ you: true, helperOnly: false });
   });
 
   it("answers another host's game as one that does not exist", async () => {

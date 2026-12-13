@@ -1,4 +1,4 @@
-import type { GameState } from "@/server/host-games";
+import type { GameState } from "@/server/game-roster";
 
 /** Where a game has got to. The words carry it; the fill only reinforces them. */
 const CHIPS: Record<GameState, { className: string; word: string }> = {

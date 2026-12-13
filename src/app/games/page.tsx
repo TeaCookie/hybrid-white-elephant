@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { listGames, MAX_ACTIVE_GAMES } from "@/server/handlers";
-import type { GameState } from "@/server/host-games";
+import type { GameState } from "@/server/game-roster";
 import { signedInHost } from "@/server/page-session";
 import { productionDeps } from "@/server/production";
 import { GameStateChip } from "@/ui/game-state";
@@ -12,7 +12,10 @@ import { Card, PageShell, RoleChip } from "@/ui/page-shell";
 export const metadata: Metadata = { title: "Your games · Hybrid White Elephant", robots: { index: false } };
 
 /** The part of GET /api/games this page shows. A purged game is only a stub: a name, with no state or counts. */
-type ListedGame = { id: string; name: string; active: boolean; state?: GameState; players?: number; gifts?: number };
+type ListedGame = { id: string; name: string; active: boolean } & (
+  | { purged?: false; state: GameState; players: number; gifts: number }
+  | { purged: true }
+);
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -39,11 +42,11 @@ export default async function GamesPage() {
           <ul role="list" className="we-list">
             {games.map((game) => (
               <li key={game.id}>
-                {game.state ? (
+                {!game.purged ? (
                   <Link href={`/games/${game.id}`} className="we-card we-card-link">
                     <h2 className="we-gift-label">{game.name}</h2>
                     <span className="we-small we-muted">
-                      {plural(game.players!, "player")}, {plural(game.gifts!, "gift")}
+                      {plural(game.players, "player")}, {plural(game.gifts, "gift")}
                     </span>
                     <GameStateChip state={game.state} />
                   </Link>
