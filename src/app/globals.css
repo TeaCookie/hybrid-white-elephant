@@ -83,8 +83,6 @@ body > main:not([class]){padding:2rem 1rem}
 .we-btn-disabled{background-image:none;background-color:var(--b200);color:var(--muted);cursor:not-allowed;box-shadow:none}
 /* a disabled button stays in the tab order (aria-disabled, never the disabled attribute) and its reason sits under it */
 .we-blocked{display:flex;flex-direction:column;gap:6px}
-.we-ack{display:flex;gap:12px;align-items:flex-start;min-height:var(--tap);cursor:pointer}
-.we-ack input{flex:none;width:24px;height:24px;margin:2px 0 0;accent-color:var(--b700)}
 
 /* chips: state reads from fill, icon and word, never colour alone */
 .we-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;border:1.5px solid transparent}

@@ -1,28 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectPhoneFriendly } from "./checks";
-import { jpeg } from "../photo-fixtures";
 import { seedGame } from "./seed";
 
 const PLAYERS = ["Maya", "Dev", "Priya"];
 
 const seedBox = (page: Page) => page.getByRole("textbox", { name: "Draw seed" });
-const runButton = (page: Page) => page.getByRole("button", { name: "Run the draw", exact: true });
-const runAnywayButton = (page: Page) => page.getByRole("button", { name: "Run the draw anyway" });
-const acknowledgement = (page: Page) =>
-  page.getByRole("checkbox", { name: "I know there are fewer gifts than players, and I want to run the draw." });
+const runButton = (page: Page) => page.getByRole("button", { name: "Start draw", exact: true });
 const stat = (page: Page, name: string) => page.getByRole("group", { name });
 
 async function boardOf(page: Page, gameId: string) {
   return (await (await page.request.get(`/api/games/${gameId}`)).json()).board;
-}
-
-/** Registers one more gift, brought by whoever brought the first. */
-async function addGift(page: Page, gameId: string) {
-  const { gifts } = await (await page.request.get(`/api/games/${gameId}/gifts`)).json();
-  const response = await page.request.post(`/api/games/${gameId}/gifts`, {
-    multipart: { photo: { name: "gift.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg()) }, broughtBy: gifts[0].broughtBy.id },
-  });
-  expect(response.status()).toBe(201);
 }
 
 async function openDraw(page: Page, options = { players: PLAYERS, gifts: 3 }) {
@@ -94,14 +81,19 @@ test.describe("the host's draw screen", () => {
     await expect(runButton(page)).toBeHidden();
   });
 
-  test("says how many gifts are missing and links to gift registration", async ({ page }) => {
+  test("offers to register the missing gifts in place of starting the draw", async ({ page }) => {
     const gameId = await openDraw(page, { players: PLAYERS, gifts: 1 });
 
     await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
-      "There are 2 fewer gifts than players, so 2 players would end up with no gift. Register 2 more gifts, or run the draw anyway.",
+      "There are 2 fewer gifts than players, so 2 players would end up with no gift. Register 2 more gifts to start the draw.",
     );
+    await expect(page.getByRole("link", { name: "Register 2 more gifts" })).toHaveAttribute("href", `/games/${gameId}/gifts`);
+    await expect(runButton(page)).toBeHidden();
+    await expect(page.getByRole("checkbox")).toHaveCount(0);
     await expect(page.getByText("Every player can get a gift.")).toBeHidden();
-    await expect(page.getByRole("link", { name: "Register more gifts" })).toHaveAttribute("href", `/games/${gameId}/gifts`);
+    // The rest of the screen is the same as when the draw can start.
+    await expect(seedBox(page)).toHaveValue(/^[a-z]+-[a-z]+-\d{4}$/);
+    await expect(page.getByText("Display names lock when you run the draw.")).toBeVisible();
     await expectPhoneFriendly(page);
   });
 
@@ -109,68 +101,9 @@ test.describe("the host's draw screen", () => {
     await openDraw(page, { players: PLAYERS, gifts: 2 });
 
     await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
-      "There is 1 fewer gift than players, so 1 player would end up with no gift. Register 1 more gift, or run the draw anyway.",
+      "There is 1 fewer gift than players, so 1 player would end up with no gift. Register 1 more gift to start the draw.",
     );
-  });
-
-  test("keeps run-anyway off, focusable and explained until the box is ticked", async ({ page }) => {
-    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
-
-    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(runAnywayButton(page)).toHaveAccessibleDescription("Tick the box above to turn this on.");
-    await runAnywayButton(page).focus();
-    await expect(runAnywayButton(page)).toBeFocused();
-    await page.keyboard.press("Enter");
-    expect((await boardOf(page, gameId)).draw).toBeNull();
-
-    await acknowledgement(page).check();
-    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "false");
-    await expect(runAnywayButton(page)).toHaveAccessibleDescription("Ready. This cannot be undone.");
-    await expectPhoneFriendly(page);
-
-    await acknowledgement(page).uncheck();
-    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
-  });
-
-  test("runs the draw with fewer gifts than players once the host has ticked the box", async ({ page }) => {
-    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
-
-    await acknowledgement(page).check();
-    await runAnywayButton(page).click();
-
-    await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeFocused();
-    const board = await boardOf(page, gameId);
-    expect(board.draw.overridden).toBe(true);
-    expect(board.draw.order).toHaveLength(3);
-  });
-
-  test("asks for the box to be ticked again when the counts changed", async ({ page }) => {
-    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 2 });
-    await page.goto(`/games/${gameId}/draw`);
-    await acknowledgement(page).check();
-    await join("Tomas");
-
-    await runAnywayButton(page).click();
-
-    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
-    await expect(stat(page, "Players")).toContainText("4");
-    await expect(acknowledgement(page)).not.toBeChecked();
-    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
-    expect((await boardOf(page, gameId)).draw).toBeNull();
-  });
-
-  test("moves focus to the heading when the shortage clears while the screen is open", async ({ page }) => {
-    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
-    await acknowledgement(page).check();
-    const board = await (await page.request.get(`/api/games/${gameId}/draw`)).json();
-    expect(board.gifts).toBe(2);
-    await addGift(page, gameId);
-
-    await runAnywayButton(page).click();
-
-    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeFocused();
-    expect((await boardOf(page, gameId)).draw).toBeNull();
+    await expect(page.getByRole("link", { name: "Register 1 more gift" })).toBeVisible();
   });
 
   test("moves focus to the heading when gifts become short as the draw is confirmed", async ({ page }) => {
@@ -181,8 +114,10 @@ test.describe("the host's draw screen", () => {
 
     await page.getByRole("button", { name: "Yes, run it" }).click();
 
-    await expect(acknowledgement(page)).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Register 1 more gift" })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeFocused();
+    expect((await boardOf(page, gameId)).draw).toBeNull();
   });
 
   test("cannot be run with no players, and says why", async ({ page }) => {
