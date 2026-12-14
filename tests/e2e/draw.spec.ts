@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { expectPhoneFriendly } from "./checks";
+import { jpeg } from "../photo-fixtures";
 import { seedGame } from "./seed";
 
 const PLAYERS = ["Maya", "Dev", "Priya"];
@@ -13,6 +14,15 @@ const stat = (page: Page, name: string) => page.getByRole("group", { name });
 
 async function boardOf(page: Page, gameId: string) {
   return (await (await page.request.get(`/api/games/${gameId}`)).json()).board;
+}
+
+/** Registers one more gift, brought by whoever brought the first. */
+async function addGift(page: Page, gameId: string) {
+  const { gifts } = await (await page.request.get(`/api/games/${gameId}/gifts`)).json();
+  const response = await page.request.post(`/api/games/${gameId}/gifts`, {
+    multipart: { photo: { name: "gift.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg()) }, broughtBy: gifts[0].broughtBy.id },
+  });
+  expect(response.status()).toBe(201);
 }
 
 async function openDraw(page: Page, options = { players: PLAYERS, gifts: 3 }) {
@@ -147,6 +157,32 @@ test.describe("the host's draw screen", () => {
     await expect(acknowledgement(page)).not.toBeChecked();
     await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
     expect((await boardOf(page, gameId)).draw).toBeNull();
+  });
+
+  test("moves focus to the heading when the shortage clears while the screen is open", async ({ page }) => {
+    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
+    await acknowledgement(page).check();
+    const board = await (await page.request.get(`/api/games/${gameId}/draw`)).json();
+    expect(board.gifts).toBe(2);
+    await addGift(page, gameId);
+
+    await runAnywayButton(page).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeFocused();
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+  });
+
+  test("moves focus to the heading when gifts become short as the draw is confirmed", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 3 });
+    await page.goto(`/games/${gameId}/draw`);
+    await runButton(page).click();
+    await join("Tomas");
+
+    await page.getByRole("button", { name: "Yes, run it" }).click();
+
+    await expect(acknowledgement(page)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeFocused();
   });
 
   test("cannot be run with no players, and says why", async ({ page }) => {

@@ -29,8 +29,8 @@ export function DrawClient({ gameId }: { gameId: string }) {
   const [asking, setAsking] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
-  /** The counts the host ticked the override box for, so that the tick lapses when they change. */
-  const [acknowledgedFor, setAcknowledgedFor] = useState("");
+  /** The override box. It is unticked again when the counts the host agreed to turn out to have changed. */
+  const [acknowledged, setAcknowledged] = useState(false);
   /** True once the draw has been asked for here, so that if it has run, focus moves to the new heading. */
   const [tried, setTried] = useState(false);
 
@@ -72,6 +72,15 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const focusOnArrival = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
 
+  // When gifts become short, or stop being, the controls in use are replaced: put focus back at the top.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const isShort = view.kind === "ready" && view.status.blocked === "fewer-gifts-than-players";
+  const wasShort = useRef(isShort);
+  useEffect(() => {
+    if (tried && isShort !== wasShort.current) heading.current?.focus();
+    wasShort.current = isShort;
+  }, [isShort, tried]);
+
   async function run(shown: DrawStatus, overrideShortGifts = false) {
     if (running) return;
     setRunning(true);
@@ -81,7 +90,10 @@ export function DrawClient({ gameId }: { gameId: string }) {
       // Players joining does not change the game's version, so check the counts the host is agreeing to.
       const latest = await refresh();
       if (!latest) setError(OFFLINE);
-      else if (latest.players !== shown.players || latest.gifts !== shown.gifts) setError(STALE);
+      else if (latest.players !== shown.players || latest.gifts !== shown.gifts) {
+        setError(STALE);
+        setAcknowledged(false);
+      }
       else if (latest.seed === null) {
         const response = await fetch(`/api/games/${gameId}/draw`, {
           method: "POST",
@@ -129,8 +141,6 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const { status } = view;
   const drawn = status.seed !== null;
-  const short = status.blocked === "fewer-gifts-than-players";
-  const counts = `${status.players}/${status.gifts}`;
   const failure = error && (
     <p role="alert" style={{ margin: 0, fontWeight: 600 }}>
       {error}
@@ -146,8 +156,10 @@ export function DrawClient({ gameId }: { gameId: string }) {
           </h1>
         ) : (
           <>
-            <h1 className="we-display we-page-title">Run the draw</h1>
-            {!short && (
+            <h1 ref={heading} tabIndex={-1} className="we-display we-page-title">
+              Run the draw
+            </h1>
+            {!isShort && (
               <p className="we-muted" style={{ margin: 0, maxWidth: 320 }}>
                 The draw sets the turn order and gives every gift a draw position.
               </p>
@@ -158,7 +170,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
       <div className="we-stats">
         <Stat label="Players" value={status.players} />
-        <Stat label="Gifts with photos" value={status.gifts} marked={short} />
+        <Stat label="Gifts with photos" value={status.gifts} marked={isShort} />
       </div>
 
       {drawn ? (
@@ -167,20 +179,20 @@ export function DrawClient({ gameId }: { gameId: string }) {
         <OkBanner>Every player can get a gift. You can run the draw.</OkBanner>
       )}
 
-      {short && (
+      {isShort && (
         <>
           <ShortGiftsWarning gameId={gameId} players={status.players} gifts={status.gifts} />
-          {failure}
           <RunAnyway
-            acknowledged={acknowledgedFor === counts}
+            acknowledged={acknowledged}
             running={running}
-            onAcknowledge={(ticked) => setAcknowledgedFor(ticked ? counts : "")}
+            failure={failure}
+            onAcknowledge={setAcknowledged}
             onRun={() => void run(status, true)}
           />
         </>
       )}
 
-      {!short && (
+      {!isShort && (
         <Card>
           <div className="we-stack" style={{ gap: 10 }}>
             <label htmlFor="seed" style={{ fontSize: 14, fontWeight: 600 }}>
@@ -201,7 +213,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
         </Card>
       )}
 
-      {!drawn && !short && (
+      {!drawn && !isShort && (
         <>
           <ul role="list" className="we-facts we-muted">
             <li>
