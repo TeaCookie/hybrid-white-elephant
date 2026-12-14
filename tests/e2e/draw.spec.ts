@@ -6,6 +6,9 @@ const PLAYERS = ["Maya", "Dev", "Priya"];
 
 const seedBox = (page: Page) => page.getByRole("textbox", { name: "Draw seed" });
 const runButton = (page: Page) => page.getByRole("button", { name: "Run the draw", exact: true });
+const runAnywayButton = (page: Page) => page.getByRole("button", { name: "Run the draw anyway" });
+const acknowledgement = (page: Page) =>
+  page.getByRole("checkbox", { name: "I know there are fewer gifts than players, and I want to run the draw." });
 const stat = (page: Page, name: string) => page.getByRole("group", { name });
 
 async function boardOf(page: Page, gameId: string) {
@@ -81,13 +84,76 @@ test.describe("the host's draw screen", () => {
     await expect(runButton(page)).toBeHidden();
   });
 
-  test("cannot be run with fewer gifts than players, and says why", async ({ page }) => {
+  test("says how many gifts are missing and links to gift registration", async ({ page }) => {
+    const gameId = await openDraw(page, { players: PLAYERS, gifts: 1 });
+
+    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
+      "There are 2 fewer gifts than players, so 2 players would end up with no gift. Register 2 more gifts, or run the draw anyway.",
+    );
+    await expect(page.getByText("Every player can get a gift.")).toBeHidden();
+    await expect(page.getByRole("link", { name: "Register more gifts" })).toHaveAttribute("href", `/games/${gameId}/gifts`);
+    await expectPhoneFriendly(page);
+  });
+
+  test("says it in the singular when one gift is missing", async ({ page }) => {
     await openDraw(page, { players: PLAYERS, gifts: 2 });
 
-    await expect(page.getByText("Every player can get a gift.")).toBeHidden();
-    await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(runButton(page)).toHaveAccessibleDescription("There is 1 fewer gift than players.");
+    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
+      "There is 1 fewer gift than players, so 1 player would end up with no gift. Register 1 more gift, or run the draw anyway.",
+    );
+  });
+
+  test("keeps run-anyway off, focusable and explained until the box is ticked", async ({ page }) => {
+    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
+
+    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(runAnywayButton(page)).toHaveAccessibleDescription("Tick the box above to turn this on.");
+    await runAnywayButton(page).focus();
+    await expect(runAnywayButton(page)).toBeFocused();
+    await page.keyboard.press("Enter");
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+
+    await acknowledgement(page).check();
+    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "false");
+    await expect(runAnywayButton(page)).toHaveAccessibleDescription("Ready. This cannot be undone.");
     await expectPhoneFriendly(page);
+
+    await acknowledgement(page).uncheck();
+    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("runs the draw with fewer gifts than players once the host has ticked the box", async ({ page }) => {
+    const gameId = await openDraw(page, { players: PLAYERS, gifts: 2 });
+
+    await acknowledgement(page).check();
+    await runAnywayButton(page).click();
+
+    await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeFocused();
+    const board = await boardOf(page, gameId);
+    expect(board.draw.overridden).toBe(true);
+    expect(board.draw.order).toHaveLength(3);
+  });
+
+  test("asks for the box to be ticked again when the counts changed", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 2 });
+    await page.goto(`/games/${gameId}/draw`);
+    await acknowledgement(page).check();
+    await join("Tomas");
+
+    await runAnywayButton(page).click();
+
+    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
+    await expect(stat(page, "Players")).toContainText("4");
+    await expect(acknowledgement(page)).not.toBeChecked();
+    await expect(runAnywayButton(page)).toHaveAttribute("aria-disabled", "true");
+    expect((await boardOf(page, gameId)).draw).toBeNull();
+  });
+
+  test("cannot be run with no players, and says why", async ({ page }) => {
+    await openDraw(page, { players: [], gifts: 0 });
+
+    await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(runButton(page)).toHaveAccessibleDescription("No player has joined and chosen a display name yet.");
   });
 
   test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {

@@ -7,6 +7,7 @@ import { HostAccount } from "@/ui/host-account";
 import { LockIcon, RefreshIcon } from "@/ui/icons";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
 import { OkBanner, Stat } from "@/ui/status";
+import { RunAnyway, ShortGiftsWarning } from "./short-gifts";
 
 /** What GET /api/games/[id]/draw answers. The server decides whether the draw is blocked. */
 type DrawStatus = {
@@ -22,18 +23,14 @@ const STALE = "The game changed since you opened this screen, so the draw did no
 const NOT_RUN = "The draw did not run. Try again.";
 const OFFLINE = "We could not reach the server. Check your connection and try again.";
 
-function whyBlocked({ blocked, players, gifts }: DrawStatus): string {
-  if (blocked === "no-players") return "No player has joined and chosen a display name yet.";
-  const short = players - gifts;
-  return `There ${short === 1 ? "is 1 fewer gift" : `are ${short} fewer gifts`} than players.`;
-}
-
 export function DrawClient({ gameId }: { gameId: string }) {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [seed, setSeed] = useState("");
   const [asking, setAsking] = useState(false);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState("");
+  /** The counts the host ticked the override box for, so that the tick lapses when they change. */
+  const [acknowledgedFor, setAcknowledgedFor] = useState("");
   /** True once the draw has been asked for here, so that if it has run, focus moves to the new heading. */
   const [tried, setTried] = useState(false);
 
@@ -75,7 +72,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const focusOnArrival = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
 
-  async function run(shown: DrawStatus) {
+  async function run(shown: DrawStatus, overrideShortGifts = false) {
     if (running) return;
     setRunning(true);
     setTried(true);
@@ -89,7 +86,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
         const response = await fetch(`/api/games/${gameId}/draw`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ seed, version: shown.version }),
+          body: JSON.stringify({ seed, version: shown.version, overrideShortGifts }),
         });
         if (!response.ok) {
           const body: { error?: string } = await response.json().catch(() => ({}));
@@ -132,6 +129,13 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const { status } = view;
   const drawn = status.seed !== null;
+  const short = status.blocked === "fewer-gifts-than-players";
+  const counts = `${status.players}/${status.gifts}`;
+  const failure = error && (
+    <p role="alert" style={{ margin: 0, fontWeight: 600 }}>
+      {error}
+    </p>
+  );
 
   return (
     <PageShell role={<RoleChip>Host</RoleChip>} account={<HostAccount />}>
@@ -143,16 +147,18 @@ export function DrawClient({ gameId }: { gameId: string }) {
         ) : (
           <>
             <h1 className="we-display we-page-title">Run the draw</h1>
-            <p className="we-muted" style={{ margin: 0, maxWidth: 320 }}>
-              The draw sets the turn order and gives every gift a draw position.
-            </p>
+            {!short && (
+              <p className="we-muted" style={{ margin: 0, maxWidth: 320 }}>
+                The draw sets the turn order and gives every gift a draw position.
+              </p>
+            )}
           </>
         )}
       </div>
 
       <div className="we-stats">
         <Stat label="Players" value={status.players} />
-        <Stat label="Gifts with photos" value={status.gifts} />
+        <Stat label="Gifts with photos" value={status.gifts} marked={short} />
       </div>
 
       {drawn ? (
@@ -161,26 +167,41 @@ export function DrawClient({ gameId }: { gameId: string }) {
         <OkBanner>Every player can get a gift. You can run the draw.</OkBanner>
       )}
 
-      <Card>
-        <div className="we-stack" style={{ gap: 10 }}>
-          <label htmlFor="seed" style={{ fontSize: 14, fontWeight: 600 }}>
-            Draw seed
-          </label>
-          <input id="seed" type="text" readOnly value={status.seed ?? seed} className="we-seed we-seed-field" />
-          <p className="we-small we-muted" style={{ margin: 0 }}>
-            {drawn ? "Read it out to the group. " : "Read it out to the group after the draw. "}
-            The same seed always gives the same order.
-          </p>
-          {!drawn && (
-            <Button style={{ alignSelf: "flex-start" }} onClick={() => setSeed((current) => newSeed(undefined, current))}>
-              <RefreshIcon />
-              Pick a new seed
-            </Button>
-          )}
-        </div>
-      </Card>
+      {short && (
+        <>
+          <ShortGiftsWarning gameId={gameId} players={status.players} gifts={status.gifts} />
+          {failure}
+          <RunAnyway
+            acknowledged={acknowledgedFor === counts}
+            running={running}
+            onAcknowledge={(ticked) => setAcknowledgedFor(ticked ? counts : "")}
+            onRun={() => void run(status, true)}
+          />
+        </>
+      )}
 
-      {!drawn && (
+      {!short && (
+        <Card>
+          <div className="we-stack" style={{ gap: 10 }}>
+            <label htmlFor="seed" style={{ fontSize: 14, fontWeight: 600 }}>
+              Draw seed
+            </label>
+            <input id="seed" type="text" readOnly value={status.seed ?? seed} className="we-seed we-seed-field" />
+            <p className="we-small we-muted" style={{ margin: 0 }}>
+              {drawn ? "Read it out to the group. " : "Read it out to the group after the draw. "}
+              The same seed always gives the same order.
+            </p>
+            {!drawn && (
+              <Button style={{ alignSelf: "flex-start" }} onClick={() => setSeed((current) => newSeed(undefined, current))}>
+                <RefreshIcon />
+                Pick a new seed
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
+      {!drawn && !short && (
         <>
           <ul role="list" className="we-facts we-muted">
             <li>
@@ -194,13 +215,9 @@ export function DrawClient({ gameId }: { gameId: string }) {
           </ul>
 
           <div className="we-foot-action we-stack">
-            {error && (
-              <p role="alert" style={{ margin: 0, fontWeight: 600 }}>
-                {error}
-              </p>
-            )}
-            {status.blocked ? (
-              <BlockedButton why={whyBlocked(status)}>Run the draw</BlockedButton>
+            {failure}
+            {status.blocked === "no-players" ? (
+              <BlockedButton why="No player has joined and chosen a display name yet.">Run the draw</BlockedButton>
             ) : asking ? (
               <Card className="we-confirm" labelledBy="confirm-title">
                 <div className="we-stack">
