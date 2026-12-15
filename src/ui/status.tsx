@@ -1,11 +1,14 @@
 import { useId, type ReactNode } from "react";
 import { CheckIcon, MailIcon, SpinnerIcon, WarningIcon } from "./icons";
 
-/** A big number with its name, such as how many players there are. Read out together, as one group. */
-export function Stat({ label, value }: { label: string; value: number }) {
+/**
+ * A big number with its name, such as how many players there are. Read out together, as one group. `marked` outlines
+ * the number that is the trouble; say what is wrong in words as well.
+ */
+export function Stat({ label, value, marked }: { label: string; value: number; marked?: boolean }) {
   const labelId = useId();
   return (
-    <div className="we-stat" role="group" aria-labelledby={labelId}>
+    <div className={marked ? "we-stat we-stat-marked" : "we-stat"} role="group" aria-labelledby={labelId}>
       <span id={labelId} className="we-muted" style={{ fontSize: 14 }}>
         {label}
       </span>

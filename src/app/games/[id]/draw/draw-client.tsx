@@ -6,7 +6,7 @@ import { BlockedButton, Button, LinkButton } from "@/ui/buttons";
 import { HostAccount } from "@/ui/host-account";
 import { LockIcon, RefreshIcon } from "@/ui/icons";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
-import { OkBanner, Stat } from "@/ui/status";
+import { OkBanner, Stat, WarnBanner } from "@/ui/status";
 
 /** What GET /api/games/[id]/draw answers. The server decides whether the draw is blocked. */
 type DrawStatus = {
@@ -22,10 +22,17 @@ const STALE = "The game changed since you opened this screen, so the draw did no
 const NOT_RUN = "The draw did not run. Try again.";
 const OFFLINE = "We could not reach the server. Check your connection and try again.";
 
-function whyBlocked({ blocked, players, gifts }: DrawStatus): string {
-  if (blocked === "no-players") return "No player has joined and chosen a display name yet.";
-  const short = players - gifts;
-  return `There ${short === 1 ? "is 1 fewer gift" : `are ${short} fewer gifts`} than players.`;
+/** Every player needs a gift before the draw can start: says how many are missing, and what to do about it. */
+function shortOfGifts({ players, gifts }: DrawStatus) {
+  const missing = players - gifts;
+  const one = missing === 1;
+  const more = one ? "1 more gift" : `${missing} more gifts`;
+  return {
+    action: `Register ${more}`,
+    why:
+      `There ${one ? "is 1 fewer gift" : `are ${missing} fewer gifts`} than players, ` +
+      `so ${one ? "1 player" : `${missing} players`} would end up with no gift. Register ${more} to start the draw.`,
+  };
 }
 
 export function DrawClient({ gameId }: { gameId: string }) {
@@ -74,6 +81,13 @@ export function DrawClient({ gameId }: { gameId: string }) {
   }, [asking]);
 
   const focusOnArrival = useCallback((heading: HTMLHeadingElement | null) => heading?.focus(), []);
+
+  // Gifts turning out short takes away the control in use: put focus back at the top.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const isShort = view.kind === "ready" && view.status.blocked === "fewer-gifts-than-players";
+  useEffect(() => {
+    if (tried && isShort) heading.current?.focus();
+  }, [isShort, tried]);
 
   async function run(shown: DrawStatus) {
     if (running) return;
@@ -132,6 +146,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
   const { status } = view;
   const drawn = status.seed !== null;
+  const short = isShort ? shortOfGifts(status) : null;
 
   return (
     <PageShell role={<RoleChip>Host</RoleChip>} account={<HostAccount />}>
@@ -142,7 +157,9 @@ export function DrawClient({ gameId }: { gameId: string }) {
           </h1>
         ) : (
           <>
-            <h1 className="we-display we-page-title">Run the draw</h1>
+            <h1 ref={heading} tabIndex={-1} className="we-display we-page-title">
+              Run the draw
+            </h1>
             <p className="we-muted" style={{ margin: 0, maxWidth: 320 }}>
               The draw sets the turn order and gives every gift a draw position.
             </p>
@@ -152,11 +169,13 @@ export function DrawClient({ gameId }: { gameId: string }) {
 
       <div className="we-stats">
         <Stat label="Players" value={status.players} />
-        <Stat label="Gifts with photos" value={status.gifts} />
+        <Stat label="Gifts with photos" value={status.gifts} marked={isShort} />
       </div>
 
       {drawn ? (
         <OkBanner>The game is in progress.</OkBanner>
+      ) : short ? (
+        <WarnBanner title="The draw is blocked">{short.why}</WarnBanner>
       ) : status.blocked ? null : (
         <OkBanner>Every player can get a gift. You can run the draw.</OkBanner>
       )}
@@ -199,8 +218,12 @@ export function DrawClient({ gameId }: { gameId: string }) {
                 {error}
               </p>
             )}
-            {status.blocked ? (
-              <BlockedButton why={whyBlocked(status)}>Run the draw</BlockedButton>
+            {short ? (
+              <LinkButton href={`/games/${gameId}/gifts`} variant="primary">
+                {short.action}
+              </LinkButton>
+            ) : status.blocked === "no-players" ? (
+              <BlockedButton why="No player has joined and chosen a display name yet.">Start draw</BlockedButton>
             ) : asking ? (
               <Card className="we-confirm" labelledBy="confirm-title">
                 <div className="we-stack">
@@ -229,7 +252,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
                   setAsking(true);
                 }}
               >
-                Run the draw
+                Start draw
               </Button>
             )}
           </div>

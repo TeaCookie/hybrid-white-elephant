@@ -74,6 +74,7 @@ body > main:not([class]){padding:2rem 1rem}
 .we-card{background:var(--paper);border-radius:var(--r-md);padding:16px;box-shadow:var(--shadow-1)}
 .we-stat{background:var(--paper);border-radius:var(--r-md);padding:14px 16px;display:flex;flex-direction:column;gap:2px;box-shadow:var(--shadow-1)}
 .we-stat-num{font-family:var(--font-display);font-weight:800;font-size:38px;line-height:1;color:var(--b700)}
+.we-stat-marked{outline:2px solid var(--b700);outline-offset:-2px}
 
 /* buttons: 44px minimum tap target. Both styles work as a <button> or as a link. */
 .we-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:var(--tap);padding:0 18px;border-radius:12px;border:1.5px solid var(--b700);background:var(--paper);color:var(--b700);font-family:var(--font-body);font-size:15px;font-weight:600;text-decoration:none;cursor:pointer;box-shadow:var(--shadow-1)}
