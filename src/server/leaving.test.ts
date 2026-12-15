@@ -163,6 +163,22 @@ describe("a player leaving", () => {
 });
 
 describe("the host removing a player", () => {
+  it("takes a player who has not had a turn out of the turn list, leaving the draw and everyone else in order", async () => {
+    await game.startGame();
+    const [first, second, third] = game.order as [Seat, Seat, Seat];
+
+    expect((await remove(second)).status).toBe(200);
+
+    const dashboard = await game.dashboard();
+    expect(dashboard.turnList).toMatchObject([
+      { position: 1, memberId: first.id, displayName: first.name },
+      { position: 3, memberId: third.id, displayName: third.name },
+    ]);
+    expect(dashboard.upNext).toMatchObject([{ memberId: third.id }]);
+    const log = await (await getLog(deps, asMember(game.ada), game.gameId)).json();
+    expect(log.entries.map((e: { text: string }) => e.text)).toContain(`The host removed ${second.name} from the game.`);
+  });
+
   it("keeps their gift by default and keeps their email until the purge", async () => {
     await game.startGame();
     const gone = game.order[2]!;

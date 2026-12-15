@@ -70,7 +70,13 @@ export function InviteFlow({ token }: { token: string }) {
   async function onName(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
-    const displayName = String(new FormData(event.currentTarget).get("displayName") ?? "");
+    const form = event.currentTarget;
+    const displayName = String(new FormData(form).get("displayName") ?? "");
+    // `required` would let spaces through, so the check is made here, in words that can be read out.
+    if (!displayName.trim()) {
+      (form.elements.namedItem("displayName") as HTMLInputElement).focus();
+      return setError("Enter a display name.");
+    }
     const response = await fetch("/api/me/display-name", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -142,11 +148,23 @@ export function InviteFlow({ token }: { token: string }) {
       <>
         <h1>Pick a display name</h1>
         <p>This is how the others in the game will see you. It must be different from everyone else&apos;s.</p>
-        <form onSubmit={onName}>
-          <input name="displayName" required maxLength={40} autoComplete="nickname" aria-label="Display name" />{" "}
+        <form onSubmit={onName} noValidate>
+          <input
+            name="displayName"
+            required
+            maxLength={40}
+            autoComplete="nickname"
+            aria-label="Display name"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? "display-name-error" : undefined}
+          />{" "}
           <button type="submit">Save</button>
         </form>
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p id="display-name-error" role="alert">
+            {error}
+          </p>
+        )}
       </>
     );
   }

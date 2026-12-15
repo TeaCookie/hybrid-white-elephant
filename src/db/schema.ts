@@ -1,4 +1,4 @@
-import { bigserial, boolean, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigserial, boolean, check, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /** A host's account. Only the argon2id hash of the password is ever stored. */
@@ -104,6 +104,8 @@ export const members = pgTable(
   (t) => [
     foreignKey({ columns: [t.gameId, t.hostId], foreignColumns: [games.id, games.hostId], name: "members_game_host_fk" }).onDelete("cascade"),
     uniqueIndex("members_game_host").on(t.gameId).where(sql`${t.hostId} is not null`),
+    // Null until the member chooses one (an invited or departed seat has none), but never blank.
+    check("members_display_name_not_blank", sql`${t.displayName} is null or ${t.displayName} ~ '[^[:space:]]'`),
     unique("members_game_email_hash").on(t.gameId, t.emailHash),
     uniqueIndex("members_game_display_name").on(t.gameId, t.displayNameKey).where(sql`${t.displayNameKey} is not null`),
   ],
