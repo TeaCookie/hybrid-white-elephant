@@ -13,7 +13,8 @@ type DrawStatus = {
   version: number;
   players: number;
   gifts: number;
-  blocked: "no-players" | "fewer-gifts-than-players" | null;
+  blocked: "no-players" | "fewer-gifts-than-players" | "unnamed-players" | null;
+  unnamed?: number;
   seed: string | null;
 };
 type View = { kind: "loading" | "signed-out" | "missing" | "failed" } | { kind: "ready"; status: DrawStatus };
@@ -33,6 +34,16 @@ function shortOfGifts({ players, gifts }: DrawStatus) {
       `There ${one ? "is 1 fewer gift" : `are ${missing} fewer gifts`} than players, ` +
       `so ${one ? "1 player" : `${missing} players`} would end up with no gift. Register ${more} to start the draw.`,
   };
+}
+
+function whyBlocked({ blocked, players, gifts, unnamed }: DrawStatus): string {
+  if (blocked === "unnamed-players") {
+    const who = unnamed === 1 ? "1 player has" : `${unnamed} players have`;
+    return `${who} no display name yet. Ask them to open their invite link.`;
+  }
+  if (blocked === "no-players") return "No player has joined and chosen a display name yet.";
+  const short = players - gifts;
+  return `There ${short === 1 ? "is 1 fewer gift" : `are ${short} fewer gifts`} than players.`;
 }
 
 export function DrawClient({ gameId }: { gameId: string }) {
@@ -85,9 +96,10 @@ export function DrawClient({ gameId }: { gameId: string }) {
   // Gifts turning out short takes away the control in use: put focus back at the top.
   const heading = useRef<HTMLHeadingElement>(null);
   const isShort = view.kind === "ready" && view.status.blocked === "fewer-gifts-than-players";
+  const isUnnamed = view.kind === "ready" && view.status.blocked === "unnamed-players";
   useEffect(() => {
-    if (tried && isShort) heading.current?.focus();
-  }, [isShort, tried]);
+    if (tried && (isShort || isUnnamed)) heading.current?.focus();
+  }, [isShort, isUnnamed, tried]);
 
   async function run(shown: DrawStatus) {
     if (running) return;
@@ -147,6 +159,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
   const { status } = view;
   const drawn = status.seed !== null;
   const short = isShort ? shortOfGifts(status) : null;
+  const blockedReason = whyBlocked(status);
 
   return (
     <PageShell role={<RoleChip>Host</RoleChip>} account={<HostAccount />}>
@@ -176,6 +189,8 @@ export function DrawClient({ gameId }: { gameId: string }) {
         <OkBanner>The game is in progress.</OkBanner>
       ) : short ? (
         <WarnBanner title="The draw is blocked">{short.why}</WarnBanner>
+      ) : isUnnamed ? (
+        <WarnBanner title="The draw is blocked">{blockedReason}</WarnBanner>
       ) : status.blocked ? null : (
         <OkBanner>Every player can get a gift. You can run the draw.</OkBanner>
       )}
@@ -222,8 +237,8 @@ export function DrawClient({ gameId }: { gameId: string }) {
               <LinkButton href={`/games/${gameId}/gifts`} variant="primary">
                 {short.action}
               </LinkButton>
-            ) : status.blocked === "no-players" ? (
-              <BlockedButton why="No player has joined and chosen a display name yet.">Start draw</BlockedButton>
+            ) : status.blocked === "no-players" || isUnnamed ? (
+              <BlockedButton why={blockedReason}>Start draw</BlockedButton>
             ) : asking ? (
               <Card className="we-confirm" labelledBy="confirm-title">
                 <div className="we-stack">

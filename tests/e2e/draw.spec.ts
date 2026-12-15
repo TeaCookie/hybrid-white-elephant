@@ -127,6 +127,22 @@ test.describe("the host's draw screen", () => {
     await expect(runButton(page)).toHaveAccessibleDescription("No player has joined and chosen a display name yet.");
   });
 
+  test("cannot be run while a player has joined without choosing a display name, and says why", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
+    await join(null);
+
+    await page.goto(`/games/${gameId}/draw`);
+
+    await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(runButton(page)).toHaveAccessibleDescription(
+      "1 player has no display name yet. Ask them to open their invite link.",
+    );
+    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
+      "1 player has no display name yet. Ask them to open their invite link.",
+    );
+    await expectPhoneFriendly(page);
+  });
+
   test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {
     const gameId = await openDraw(page);
     const other = await page.context().newPage();

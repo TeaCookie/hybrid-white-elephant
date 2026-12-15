@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, type BrowserContext } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext } from "@playwright/test";
 import { createDb } from "../../src/db/client";
-import { hostSessions, hosts, members } from "../../src/db/schema";
+import { hostSessions, hosts, memberInvites, members } from "../../src/db/schema";
 import { SESSION_COOKIE } from "../../src/server/accounts";
 import { hashPassword, hashToken } from "../../src/server/passwords";
 import { jpeg } from "../photo-fixtures";
@@ -27,13 +27,13 @@ export async function seedHost(options: { password: string; verified?: boolean }
   }
 }
 
-/** A player takes a seat and chooses a name. */
-async function joinGame(gameId: string, name: string): Promise<string> {
+/** A player takes a seat and chooses a name, or with no `name` stops before choosing one. */
+async function joinGame(gameId: string, name: string | null): Promise<string> {
   const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
   try {
     const [member] = await db
       .insert(members)
-      .values({ gameId, plays: true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+      .values({ gameId, plays: true, displayName: name, displayNameKey: name?.toLowerCase(), claimedAt: new Date() })
       .returning({ id: members.id });
     return member!.id;
   } finally {
@@ -74,8 +74,27 @@ export async function seedGame(context: BrowserContext, options: { players: stri
       });
       expect(response.status()).toBe(201);
     }
-    return { gameId, join: (name: string) => joinGame(gameId, name) };
+    return { gameId, join: (name: string | null) => joinGame(gameId, name) };
   } finally {
     await close();
+  }
+}
+
+/**
+ * An invite to a new game, waiting to be claimed. The token is written straight to the database, since the real one only
+ * reaches the app's fake inbox after several steps. Answers the path the invite link opens.
+ */
+export async function seedInvite(browser: Browser): Promise<string> {
+  const context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  const { db, close } = createDb(readFileSync(databaseUrlFile, "utf8"));
+  try {
+    const { gameId } = await seedGame(context, { players: [], gifts: 0 });
+    const [member] = await db.insert(members).values({ gameId }).returning({ id: members.id });
+    const token = randomBytes(24).toString("hex");
+    await db.insert(memberInvites).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 3_600_000) });
+    return `/invite?token=${token}`;
+  } finally {
+    await close();
+    await context.close();
   }
 }

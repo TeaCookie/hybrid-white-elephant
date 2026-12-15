@@ -10,6 +10,7 @@ import { registerGift } from "./gifts";
 import { MEMBER_COOKIE, renameMember, setDisplayName } from "./members";
 import { hashToken } from "./passwords";
 import { getDrawStatus, runDraw } from "./draw";
+import { removePlayer } from "./host-edits";
 
 const START = new Date("2026-12-08T09:00:00Z");
 const { deps, photos, close } = createTestDeps(START);
@@ -21,7 +22,7 @@ let ada: Seat; // plays
 let bob: Seat; // plays
 let hana: Seat; // plays
 let cy: Seat; // does not play
-let dee: Seat; // plays, but has not chosen a display name yet
+let dee: Seat; // invited to play, but has not taken the seat
 
 type Seat = { id: string; cookie: string; name: string };
 
@@ -34,7 +35,7 @@ beforeEach(async () => {
   bob = await seat(gameId, "Bob");
   hana = await seat(gameId, "Hana");
   cy = await seat(gameId, "Cy", { plays: false });
-  dee = await seat(gameId, "Dee", { named: false });
+  dee = await seat(gameId, "Dee", { named: false, claimed: false });
 });
 
 afterAll(() => close());
@@ -54,7 +55,7 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, options: { plays?: boolean; named?: boolean } = {}): Promise<Seat> {
+async function seat(game: string, name: string, options: { plays?: boolean; named?: boolean; claimed?: boolean } = {}): Promise<Seat> {
   const named = options.named ?? true;
   const [member] = await deps.db
     .insert(members)
@@ -63,7 +64,7 @@ async function seat(game: string, name: string, options: { plays?: boolean; name
       plays: options.plays ?? true,
       displayName: named ? name : null,
       displayNameKey: named ? name.toLowerCase() : null,
-      claimedAt: new Date(),
+      claimedAt: (options.claimed ?? true) ? new Date() : null,
     })
     .returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
@@ -118,7 +119,7 @@ describe("running the draw", () => {
     const body: DrawBody = await response.json();
     expect(body.draw.seed).toBe("sleigh-bells");
     expect(body.draw.overridden).toBe(false);
-    // Ada, Bob and Hana play and have names. Cy does not play, and Dee has no name yet.
+    // Ada, Bob and Hana play and have names. Cy does not play, and Dee has not joined.
     expect(body.draw.order.map((p) => p.position)).toEqual([1, 2, 3]);
     expect(body.draw.order.map((p) => p.memberId).sort()).toEqual([ada.id, bob.id, hana.id].sort());
     expect(body.draw.order.map((p) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
@@ -252,7 +253,7 @@ describe("what the host sees before running the draw", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    // Ada, Bob and Hana. Cy does not play, and Dee has no name yet.
+    // Ada, Bob and Hana. Cy does not play, and Dee has not joined.
     expect(await response.json()).toEqual({
       version: await boardVersion(),
       players: 3,
@@ -340,15 +341,87 @@ describe("display names lock at the draw", () => {
     expect(await nameOf(bob)).toBe("Bob");
   });
 
-  it("locks the name of a seat that was not in the draw too, so the turn list can never change under anyone", async () => {
+  it("lets someone who has no name yet choose one after the draw, and locks it from then on", async () => {
     await registerGifts(3);
     expect((await draw({ seed: "s" })).status).toBe(200);
 
-    expect((await chooseName(dee, "Dee")).status).toBe(409);
+    expect((await chooseName(dee, "Dee")).status).toBe(200);
+    expect((await chooseName(dee, "Deirdre")).status).toBe(409);
+    expect(await nameOf(dee)).toBe("Dee");
   });
 
   it("still refuses an invalid name the way it always did", async () => {
     expect((await chooseName(ada, "   ")).status).toBe(422);
+  });
+});
+
+describe("a player who has joined without choosing a display name", () => {
+  /** Eve takes her seat and stops before the name step. */
+  const eveJoins = (options: { plays?: boolean } = {}) => seat(gameId, "Eve", { ...options, named: false });
+  const status = async () => (await getDrawStatus(deps, hostId, gameId)).json();
+
+  it("blocks the draw on the host's screen, saying how many there are", async () => {
+    await registerGifts(3);
+    await eveJoins();
+
+    expect(await status()).toMatchObject({ players: 3, blocked: "unnamed-players", unnamed: 1 });
+  });
+
+  it("is refused by the server too, override or not", async () => {
+    await registerGifts(3);
+    await eveJoins();
+
+    const response = await draw({ seed: "s", overrideShortGifts: true });
+
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "unnamed-players", unnamed: 1 });
+    expect((await status()).seed).toBeNull();
+  });
+
+  it("is included, and counted against the gifts, once they choose a name", async () => {
+    await registerGifts(3);
+    const eve = await eveJoins();
+    const request = withCookie(eve.cookie, "/api/me/display-name", "POST", JSON.stringify({ displayName: "Eve" }));
+    expect((await setDisplayName(deps, request)).status).toBe(200);
+
+    expect(await status()).toMatchObject({ players: 4, blocked: "fewer-gifts-than-players" });
+  });
+
+  it("blocks the draw when they have a gift registered, even before taking their seat", async () => {
+    await registerGifts(3);
+    const eve = await seat(gameId, "Eve", { named: false, claimed: false });
+    const form = new FormData();
+    form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
+    form.set("broughtBy", eve.id);
+    expect((await registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId)).status).toBe(201);
+
+    expect(await status()).toMatchObject({ blocked: "unnamed-players", unnamed: 1 });
+    expect((await draw({ seed: "s" })).status).toBe(422);
+  });
+
+  it("does not hold up the draw if they do not play", async () => {
+    await registerGifts(3);
+    await eveJoins({ plays: false });
+
+    expect((await draw({ seed: "s" })).status).toBe(200);
+  });
+
+  it("does not hold up the draw once the host has removed them", async () => {
+    await registerGifts(3);
+    const eve = await eveJoins();
+    const removal = jsonRequest("/players", "DELETE", { version: await boardVersion() });
+    expect((await removePlayer(deps, hostId, gameId, eve.id, removal)).status).toBe(200);
+
+    expect((await draw({ seed: "s" })).status).toBe(200);
+  });
+});
+
+describe("the database", () => {
+  it("refuses a blank display name, however the row is written", async () => {
+    for (const displayName of ["", "   ", "\t\n"]) {
+      const write = deps.db.update(members).set({ displayName }).where(eq(members.id, ada.id));
+      await expect(write).rejects.toMatchObject({ cause: { constraint_name: "members_display_name_not_blank" } });
+    }
   });
 });
 
