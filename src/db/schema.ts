@@ -1,4 +1,4 @@
-import { bigserial, boolean, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigserial, check, customType, foreignKey, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 /** A host's account. Only the argon2id hash of the password is ever stored. */
@@ -76,6 +76,7 @@ export const gameEvents = pgTable(
  * A seat in one game. The address is stored only encrypted (`emailCiphertext`) plus a keyed hash
  * for lookups; both are cleared when a member removes themselves. The host seat is permanent while its game exists,
  * and its `hostId` links it to the owning host account. Whether a member is a helper lives in the event log, not here.
+ * A seat is only a person in the game once it has a name (see `displayName`); before that it is an invitation.
  */
 export const members = pgTable(
   "members",
@@ -88,9 +89,11 @@ export const members = pgTable(
     hostId: uuid("host_id"),
     emailCiphertext: text("email_ciphertext"),
     emailHash: text("email_hash"),
-    /** Whether this member takes turns. A non-playing member can still be a helper. */
-    plays: boolean("plays").notNull().default(true),
-    /** Chosen when the seat is claimed. */
+    /**
+     * Chosen after the invite link is used. A seat with no name is an invitation, not a person in the game: it is
+     * never listed, drawn, tagged with a gift or made a helper. Whether someone is a player is not stored either: it
+     * is derived from the gifts they brought.
+     */
     displayName: text("display_name"),
     /** The display name, lower-cased, so names are unique within a game regardless of case. */
     displayNameKey: text("display_name_key"),
@@ -106,6 +109,11 @@ export const members = pgTable(
     uniqueIndex("members_game_host").on(t.gameId).where(sql`${t.hostId} is not null`),
     unique("members_game_email_hash").on(t.gameId, t.emailHash),
     uniqueIndex("members_game_display_name").on(t.gameId, t.displayNameKey).where(sql`${t.displayNameKey} is not null`),
+    // A name and its lookup key exist together or not at all.
+    check("members_name_and_key_together", sql`(${t.displayName} is null) = (${t.displayNameKey} is null)`),
+    // The host is a person in their own game from the moment it exists.
+    check("members_host_is_named", sql`${t.hostId} is null or ${t.displayName} is not null`),
+    check("members_name_not_blank", sql`${t.displayName} is null or btrim(${t.displayName}) <> ''`),
   ],
 );
 

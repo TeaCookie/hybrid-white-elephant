@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
-import { decide, deriveBoard, drawBlock, type Board } from "@/engine";
+import { and, eq, isNull } from "drizzle-orm";
+import { decide, deriveBoard, drawBlock, type Board, type GameEvent } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import type { Deps } from "./deps";
+import { playerIds } from "./game-roster";
 import { loadHistory, rejection } from "./handlers";
 import { json, readObject, UUID } from "./http";
+import { personIn } from "./seats";
 import { sendTurnEmails } from "./turn-emails";
 
 type Reader = Parameters<typeof loadHistory>[0];
@@ -24,15 +26,14 @@ export function drawPositions(order: readonly string[], names: Map<string, strin
 }
 
 /**
- * The members the draw would include now: those who play, have taken their seat and chosen a display name. A player
- * the host has removed keeps their seat but does not play.
+ * The members the draw would include now: the people in the game (named, not left) who have a gift in it. Someone
+ * with no gift is not playing, and an invitation with no name is not in the game at all. A player the host has removed
+ * keeps their seat but does not play.
  */
-async function drawPlayers(db: Reader, gameId: string, { removedPlayers }: Board): Promise<string[]> {
-  const seats = await db
-    .select({ id: members.id })
-    .from(members)
-    .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt), isNotNull(members.displayName)));
-  return seats.map((seat) => seat.id).filter((id) => !removedPlayers.includes(id));
+async function drawPlayers(db: Reader, gameId: string, board: Board, history: readonly GameEvent[]): Promise<string[]> {
+  const seats = await db.select({ id: members.id }).from(members).where(personIn(gameId));
+  const players = playerIds(board, history);
+  return seats.map((seat) => seat.id).filter((id) => players.has(id));
 }
 
 /**
@@ -48,8 +49,9 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
     .where(and(eq(games.id, gameId), eq(games.hostId, hostId), isNull(games.endedAt)));
   if (!game) return json({ error: "not-found" }, 404);
 
-  const board = deriveBoard(await loadHistory(deps.db, gameId));
-  const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board)).length;
+  const history = await loadHistory(deps.db, gameId);
+  const board = deriveBoard(history);
+  const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board, history)).length;
   const blocked = board.draw ? null : drawBlock(board, players);
 
   return json(
@@ -61,9 +63,9 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
 /**
  * The host runs the draw: a shuffle of the players that sets the turn order, driven by a seed that is shown to
- * everyone. The players are the members who play, have taken their seat and chosen a display name. The host may
- * supply the seed; otherwise one is made here. The draw is blocked when there are fewer gifts than players unless the
- * host knowingly overrides, and it can only run once, so the draw positions it records never change.
+ * everyone. The players are the people in the game who have a gift in it. The host may
+ * supply the seed; otherwise one is made here. Everyone drawn has a gift in the game, so there are never fewer gifts than
+ * players and nothing to override. It can only run once, so the draw positions it records never change.
  */
 export async function runDraw(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
@@ -75,7 +77,6 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
   }
   if (body.seed !== undefined && typeof body.seed !== "string") return json({ error: "invalid-seed" }, 422);
   const seed = body.seed ?? randomBytes(8).toString("hex");
-  const overrideShortGifts = body.overrideShortGifts === true;
 
   const outcome = await deps.db.transaction(async (tx) => {
     // Locking the game's row makes the draw and anything else that changes the game take turns.
@@ -87,11 +88,11 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
     if (!game) return { kind: "not-found" } as const;
 
     const history = await loadHistory(tx, gameId);
-    const players = await drawPlayers(tx, gameId, deriveBoard(history));
+    const players = await drawPlayers(tx, gameId, deriveBoard(history), history);
 
     const decision = decide({
       history,
-      command: { type: "RunDraw", seed, players, overrideShortGifts },
+      command: { type: "RunDraw", seed, players },
       version,
       actor: { memberId: hostId, role: "host" },
       now: deps.now(),

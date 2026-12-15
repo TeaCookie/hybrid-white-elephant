@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { gameEvents, games, hosts, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
-import { createGame } from "./handlers";
+import { createGame, getHostGame } from "./handlers";
 import {
   appointHelper,
   claimInvite,
@@ -132,10 +132,13 @@ describe("inviting players by email", () => {
     expect(token(email.sent[0]!)).not.toBe(token(email.sent[1]!));
   });
 
-  it("can invite a non-playing member", async () => {
+  it("invites a person, not a player: whether they play is decided only by a gift being registered for them", async () => {
     await invite({ permissionToInvite: true, emails: ["helper@example.com"], plays: false });
 
-    expect((await deps.db.select().from(members)).find((row) => row.hostId === null)!.plays).toBe(false);
+    const seat = (await deps.db.select().from(members)).find((row) => row.hostId === null)!;
+    expect(seat).not.toHaveProperty("plays");
+    // Until they choose a name the seat is only an invitation: nothing in the game can refer to it.
+    expect(seat.displayName).toBeNull();
   });
 
   it("is only for the host of an existing game", async () => {
@@ -465,7 +468,9 @@ describe("signing in on a new device", () => {
 });
 
 async function memberIdOf(address: string): Promise<string> {
-  const listed = (await (await listMembers(deps, hostId, gameId)).json()).members as { id: string; email: string | null }[];
+  const body = await (await listMembers(deps, hostId, gameId)).json();
+  // People in the game, then invitations still waiting for a name.
+  const listed = [...body.members, ...body.invitations] as { id: string; email: string | null }[];
   return listed.find((m) => m.email === address)!.id;
 }
 
@@ -647,10 +652,14 @@ describe("the host renaming a player", () => {
     expect((await (await listMembers(deps, hostId, gameId)).json()).members.find((m: { email: string | null }) => m.email === "ada@example.com").displayName).toBe("Ada Lovelace");
   });
 
-  it("can name someone who has not chosen a name, or has not even joined", async () => {
+  it("cannot name an invitation: someone is in the game only once they have entered a name themselves", async () => {
     await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    await firstDevice("bob@example.com");
 
-    expect((await rename(await memberIdOf("ada@example.com"), "Ada")).status).toBe(200);
+    for (const address of ["ada@example.com", "bob@example.com"]) {
+      expect((await rename(await memberIdOf(address), "Someone")).status, address).toBe(404);
+    }
+    expect((await deps.db.select().from(members)).filter((m) => m.displayName === "Someone")).toEqual([]);
   });
 
   it("keeps names unique within the game, ignoring case", async () => {
@@ -746,11 +755,12 @@ describe("what a member sees", () => {
 
     const me = await (await getMe(deps, asMember(ada, "/api/me", "GET"))).json();
 
-    expect(me).toMatchObject({ displayName: "Ada", plays: true, helper: false, game: { id: gameId, board: { name: "Office exchange" } } });
+    expect(me).toMatchObject({ displayName: "Ada", player: false, helper: false, game: { id: gameId, board: { name: "Office exchange" } } });
+    // Cy has taken the link but not chosen a name, so is not in the game and is not listed.
     expect(me.members).toEqual([
-      { id: expect.any(String), displayName: "Host", plays: false, host: true, helper: false },
-      { id: expect.any(String), displayName: "Ada", plays: true, host: false, helper: false },
-      { id: expect.any(String), displayName: "Bob", plays: true, host: false, helper: false },
+      { id: expect.any(String), displayName: "Host", player: false, host: true, helper: false },
+      { id: expect.any(String), displayName: "Ada", player: false, host: false, helper: false },
+      { id: expect.any(String), displayName: "Bob", player: false, host: false, helper: false },
     ]);
     expect(JSON.stringify(me)).not.toMatch(/@example\.com/);
   });
@@ -824,16 +834,18 @@ describe("opting out from an email", () => {
 describe("the host's view of members", () => {
   it("shows addresses to the host and to nobody else", async () => {
     const cookie = await join("ada@example.com", "Ada");
-    await invite({ permissionToInvite: true, emails: ["bob@example.com"], plays: false });
+    await invite({ permissionToInvite: true, emails: ["bob@example.com"] });
 
     const response = await listMembers(deps, hostId, gameId);
 
     expect(response.status).toBe(200);
-    expect((await response.json()).members).toEqual([
-      { id: expect.any(String), host: true, email: "host@example.com", displayName: "Host", plays: false, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
-      { id: expect.any(String), host: false, email: "ada@example.com", displayName: "Ada", plays: true, helper: false, claimed: true, emailsStopped: false, outOfGame: false },
-      { id: expect.any(String), host: false, email: "bob@example.com", displayName: null, plays: false, helper: false, claimed: false, emailsStopped: false, outOfGame: false },
+    const body = await response.json();
+    // People in the game, and apart from them the invitations still waiting for a name: addresses, never people.
+    expect(body.members).toEqual([
+      { id: expect.any(String), host: true, email: "host@example.com", displayName: "Host", player: false, helper: false, emailsStopped: false, outOfGame: false },
+      { id: expect.any(String), host: false, email: "ada@example.com", displayName: "Ada", player: false, helper: false, emailsStopped: false, outOfGame: false },
     ]);
+    expect(body.invitations).toEqual([{ id: expect.any(String), email: "bob@example.com", opened: false, emailsStopped: false }]);
     const [other] = await deps.db
       .insert(hosts)
       .values({ email: "other@example.com", passwordHash: "unused", emailVerifiedAt: new Date() })
@@ -852,8 +864,12 @@ describe("the host's view of members", () => {
 });
 
 describe("appointing helpers", () => {
+  /** The people in the game other than the host, by order of arrival. */
   async function memberIds() {
     return (await (await listMembers(deps, hostId, gameId)).json()).members.filter((m: { host: boolean }) => !m.host).map((m: { id: string }) => m.id) as string[];
+  }
+  async function invitationIds() {
+    return (await (await listMembers(deps, hostId, gameId)).json()).invitations.map((m: { id: string }) => m.id) as string[];
   }
   function appoint(memberId: string, version: number, host = hostId) {
     return appointHelper(deps, host, gameId, jsonRequest(`/api/games/${gameId}/helpers`, "POST", { memberId, version }));
@@ -866,9 +882,9 @@ describe("appointing helpers", () => {
     expect(await response.json()).toEqual({ error: "host-cannot-be-helper" });
   });
 
-  it("lets the host appoint any member, playing or not, even one who has not joined yet", async () => {
-    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
-    await invite({ permissionToInvite: true, emails: ["bob@example.com"], plays: false });
+  it("lets the host appoint any person in the game, whether or not they play", async () => {
+    await join("ada@example.com", "Ada");
+    await join("bob@example.com", "Bob");
     const [ada, bob] = await memberIds();
 
     const first = await appoint(ada!, 1);
@@ -878,8 +894,40 @@ describe("appointing helpers", () => {
     expect((await second.json()).board).toMatchObject({ helpers: [ada, bob], version: 3 });
   });
 
+  it("lets a player be a helper, and they stay a player", async () => {
+    const cookie = await join("ada@example.com", "Ada");
+    const [ada] = await memberIds();
+    await deps.db.insert(gameEvents).values({
+      gameId,
+      seq: 2,
+      type: "GiftRegistered",
+      payload: { type: "GiftRegistered", number: 1, label: "Gift 1", broughtBy: ada, photoKey: "k", altText: "", at: new Date().toISOString() },
+    });
+
+    expect((await appoint(ada!, 2)).status).toBe(200);
+
+    const me = await (await getMe(deps, asMember(cookie, "/api/me", "GET"))).json();
+    expect(me).toMatchObject({ player: true, helper: true });
+  });
+
+  it("will not appoint an invitation that has no name: it is not in the game yet", async () => {
+    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    // Bob has used his link and holds a session, but has not chosen a name.
+    await join("bob@example.com");
+    const ids = await invitationIds();
+    expect(ids).toHaveLength(2);
+
+    for (const id of ids) {
+      const response = await appoint(id, 1);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: "unknown-member" });
+    }
+    expect((await (await getHostGame(deps, hostId, gameId)).json()).board.helpers).toEqual([]);
+  });
+
   it("works on the fly, in the middle of the game", async () => {
-    await invite({ permissionToInvite: true, emails: ["ada@example.com", "bob@example.com"] });
+    await join("ada@example.com", "Ada");
+    await join("bob@example.com", "Bob");
     const [ada, bob] = await memberIds();
     await deps.db.insert(gameEvents).values({
       gameId,
@@ -904,7 +952,7 @@ describe("appointing helpers", () => {
   });
 
   it("rejects strangers, repeats and stale versions", async () => {
-    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    await join("ada@example.com", "Ada");
     const [ada] = await memberIds();
     const [other] = await deps.db
       .insert(hosts)
@@ -924,10 +972,11 @@ describe("appointing helpers", () => {
   });
 
   it("will not appoint someone who has removed themselves", async () => {
-    await invite({ permissionToInvite: true, emails: ["ada@example.com"] });
+    await join("ada@example.com", "Ada");
     const [ada] = await memberIds();
     await optOutRequest(linkParams(email.sent[0]!, "remove-me"));
 
     expect((await appoint(ada!, 1)).status).toBe(422);
   });
 });
+

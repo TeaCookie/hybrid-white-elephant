@@ -139,8 +139,9 @@ describe("a player leaving", () => {
   });
 
   it("keeps them out of a draw not yet run", async () => {
+    await game.registerGifts();
     await leave(game.ada, "keep");
-    const draw = { seed: "s", version: await game.version(), overrideShortGifts: true };
+    const draw = { seed: "s", version: await game.version() };
 
     const response = await runDraw(deps, game.hostId, game.gameId, jsonRequest("/draw", "POST", draw));
 
@@ -191,6 +192,7 @@ describe("the host removing a player", () => {
   });
 
   it("works before the draw, shows in the member list, and refuses someone not in the game", async () => {
+    await game.registerGifts();
     expect((await remove(game.ada)).status).toBe(200);
     const listed = (await (await listMembers(deps, game.hostId, game.gameId)).json()).members;
     expect(listed.find((m: { id: string }) => m.id === game.ada.id)).toMatchObject({ outOfGame: true });

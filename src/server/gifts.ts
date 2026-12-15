@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
 import { decide, deriveBoard, openedGiftPhotos, registeredGifts, type Actor, type GameEvent, type RegisteredGift } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import { currentHost } from "./accounts";
@@ -8,6 +8,7 @@ import { MAX_PHOTO_BYTES, photoExtension, PHOTO_URL_MS, sniffPhotoType } from ".
 import { loadHistory, rejection } from "./handlers";
 import { json, readObject, UUID } from "./http";
 import { currentMember } from "./members";
+import { personIn } from "./seats";
 import { photoUrlSignature, verifyPhotoUrlSignature } from "./member-crypto";
 
 /** Room for the form's own framing around the largest photo. */
@@ -35,6 +36,8 @@ export async function accessTo(deps: Deps, request: Request, gameId: string, act
     return { role: "host", memberId: host.id, ...(hostSeat ? { hostMemberId: hostSeat.id } : {}) };
   }
   if (member && member.gameId === gameId) {
+    // Holding an invite link is not being in the game: until they have chosen a name they see nothing of it.
+    if (member.displayName === null) return json({ error: "name-required" }, 403);
     const board = deriveBoard(await loadHistory(deps.db, gameId));
     return { role: board.helpers.includes(member.id) ? "helper" : "player", memberId: member.id };
   }
@@ -128,13 +131,17 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
         .where(and(eq(games.id, gameId), isNull(games.endedAt)))
         .for("update");
       if (!game) return { kind: "not-found" } as const;
+      // A gift is brought by a person in the game: someone with a name who has not left or been removed. An unnamed
+      // invitation cannot be tagged, because that would make a player nobody can see.
       const [brought] = await tx
-        .select({ id: members.id, plays: members.plays, hostId: members.hostId })
+        .select({ id: members.id })
         .from(members)
-        .where(and(eq(members.id, broughtBy), eq(members.gameId, gameId), isNull(members.removedAt)));
-      if (!brought || (!brought.plays && brought.id !== access.hostMemberId)) return { kind: "unknown-member" } as const;
+        .where(and(eq(members.id, broughtBy), personIn(gameId)));
+      if (!brought) return { kind: "unknown-member" } as const;
 
       const history = await loadHistory(tx, gameId);
+      const before = deriveBoard(history);
+      if (before.removedPlayers.includes(brought.id)) return { kind: "unknown-member" } as const;
       const decision = decide({
         history,
         command: { type: "RegisterGift", broughtBy, photoKey, altText },
@@ -144,27 +151,11 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
       });
       if (!decision.ok) return { kind: "rejected", decision } as const;
 
-      let events = [...decision.events];
-      const afterGift = [...history, ...events];
-      // If the host joins after the turn order exists, append their one player entry to the remaining queue.
-      if (brought.id === access.hostMemberId && !brought.plays && deriveBoard(afterGift).draw) {
-        const joined = decide({
-          history: afterGift,
-          command: { type: "AddPlayer", memberId: brought.id },
-          version: afterGift.length,
-          actor: access,
-          now: deps.now(),
-        });
-        if (!joined.ok) return { kind: "rejected", decision: joined } as const;
-        events = [...events, ...joined.events];
-      }
+      // The engine adds someone with their first gift to the line still to play, in the same step as the gift.
+      const events = decision.events;
       await tx.insert(gameEvents).values(
         events.map((event, index) => ({ gameId, seq: history.length + index + 1, type: event.type, payload: event })),
       );
-      // The host seat becomes a player only when the host registers their first gift.
-      if (brought.id === access.hostMemberId && !brought.plays) {
-        await tx.update(members).set({ plays: true }).where(eq(members.id, brought.id));
-      }
       const gift = registeredGifts([...history, ...events]).find((g) => g.photoKey === photoKey);
       if (!gift) throw new Error("registered gift missing from its own history");
       return { kind: "saved", gift } as const;
@@ -184,8 +175,9 @@ export async function registerGift(deps: Deps, request: Request, gameId: string)
 }
 
 /**
- * The host's and helpers' view of a game's gifts, plus the playing members to choose from when tagging who brought one.
- * Only the host also sees who brought each gift.
+ * The host's and helpers' view of a game's gifts, plus the people to choose from when tagging who brought one: everyone
+ * in the game with a name, since a first gift is what makes a person a player. Invitations without a name are not
+ * offered. Only the host also sees who brought each gift.
  */
 export async function listGifts(deps: Deps, request: Request, gameId: string): Promise<Response> {
   const access = await staffAccess(deps, request, gameId, false);
@@ -195,7 +187,7 @@ export async function listGifts(deps: Deps, request: Request, gameId: string): P
   const players = await deps.db
     .select({ id: members.id, displayName: members.displayName, host: isNotNull(members.hostId) })
     .from(members)
-    .where(and(eq(members.gameId, gameId), isNull(members.removedAt), access.hostMemberId ? or(eq(members.plays, true), eq(members.id, access.hostMemberId)) : eq(members.plays, true)))
+    .where(personIn(gameId))
     .orderBy(asc(members.createdAt), asc(members.id));
 
   const names = new Map(players.map((p) => [p.id, p.displayName]));
@@ -220,6 +212,8 @@ function broughtByView(gift: RegisteredGift, names: Map<string, string | null>) 
 export async function listMyGifts(deps: Deps, request: Request): Promise<Response> {
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
+  // Until they have chosen a name they are not in the game, so there is nothing of it to see.
+  if (me.displayName === null) return json({ error: "name-required" }, 403);
   const history = await loadHistory(deps.db, me.gameId);
   return json({ gifts: giftsInPlay(history).map((gift) => giftView(deps, me.gameId, gift)) });
 }

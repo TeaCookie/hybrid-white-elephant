@@ -6,6 +6,8 @@ import { SESSION_COOKIE } from "./accounts";
 import { createGame, getHostGame } from "./handlers";
 import { runDraw } from "./draw";
 import { heic, jpeg, png, webp } from "../../tests/photo-fixtures";
+import { removePlayer } from "./host-edits";
+import { hostGameHome } from "./host-games";
 import { getGiftPhoto, listGifts, listMyGifts, registerGift, setGiftAltText } from "./gifts";
 import { appointHelper, getMe, MEMBER_COOKIE } from "./members";
 import { hashToken } from "./passwords";
@@ -19,10 +21,11 @@ const deps = { ...baseDeps, now: () => clock };
 let hostId: string;
 let gameId: string;
 let hostCookie: string;
-let ada: Seat; // plays, brought gifts
-let bob: Seat; // plays
-let helper: Seat; // plays and is a helper
-let cy: Seat; // does not play, not a helper
+let ada: Seat; // a person who brings gifts
+let bob: Seat; // a person
+let helper: Seat; // a person and a helper
+let cy: Seat; // a person with no gift, so not a player, and not a helper
+let dee: Seat; // invited and has taken the link but not chosen a name: not in the game
 
 type Seat = { id: string; cookie: string; name: string };
 
@@ -35,7 +38,8 @@ beforeEach(async () => {
   ada = await seat(gameId, "Ada");
   bob = await seat(gameId, "Bob");
   helper = await seat(gameId, "Hana");
-  cy = await seat(gameId, "Cy", false);
+  cy = await seat(gameId, "Cy");
+  dee = await invitation(gameId, "Dee");
   await makeHelper(helper);
 });
 
@@ -56,11 +60,19 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, plays = true): Promise<Seat> {
+async function seat(game: string, name: string): Promise<Seat> {
   const [member] = await deps.db
     .insert(members)
-    .values({ gameId: game, plays, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+    .values({ gameId: game, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
     .returning({ id: members.id });
+  const token = `member-token-${game}-${name}`;
+  await deps.db.insert(memberSessions).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2027-06-01") });
+  return { id: member!.id, cookie: `${MEMBER_COOKIE}=${token}`, name };
+}
+
+/** Someone who has used their invite link but not yet chosen a name. They hold a session, but are not a person in the game. */
+async function invitation(game: string, name: string): Promise<Seat> {
+  const [member] = await deps.db.insert(members).values({ gameId: game, claimedAt: new Date() }).returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
   await deps.db.insert(memberSessions).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2027-06-01") });
   return { id: member!.id, cookie: `${MEMBER_COOKIE}=${token}`, name };
@@ -138,31 +150,97 @@ describe("registering a gift with a photo", () => {
     expect(photos.keys()[0]).toContain(gameId);
   });
 
-  it("makes the host a player only when they register their first gift", async () => {
+  async function roster() {
+    const home = await (await hostGameHome(deps, hostId, gameId)).json();
+    return {
+      playing: home.players.map((p: { displayName: string }) => p.displayName).sort(),
+      notPlaying: home.withoutGift.map((p: { displayName: string }) => p.displayName).sort(),
+    };
+  }
+
+  it("makes anyone, the host included, a player only when their first gift is registered", async () => {
     const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
-    expect(hostSeat!.plays).toBe(false);
+    // The host is a person from the start, and so is offered when tagging who brought a gift, but plays only with a gift.
     expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
-    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
-    expect(response.status).toBe(201);
-    const [joined] = await deps.db.select().from(members).where(eq(members.id, hostSeat!.id));
-    expect(joined!.plays).toBe(true);
-    expect((await (await list(hostCookie)).json()).players.map((player: { id: string }) => player.id)).toContain(hostSeat!.id);
+    expect(await roster()).toEqual({ playing: [], notPlaying: ["Cy", "Hana", "Host", "Ada", "Bob"].sort() });
+
+    expect((await register(hostCookie, { broughtBy: hostSeat!.id })).status).toBe(201);
+    expect((await register(hostCookie, { broughtBy: cy.id })).status).toBe(201);
+
+    expect(await roster()).toEqual({ playing: ["Cy", "Host"], notPlaying: ["Ada", "Bob", "Hana"] });
   });
 
-  it("appends the host to the remaining turn queue when their first gift is registered after the draw", async () => {
+  it("never shows an invitation that has no name as a person, a player or a choice", async () => {
+    await register(hostCookie, { broughtBy: ada.id });
+
+    expect(JSON.stringify(await roster())).not.toContain("Dee");
+    const { players } = await (await list(hostCookie)).json();
+    expect(players.map((p: { id: string }) => p.id)).not.toContain(dee.id);
+    expect(players.every((p: { displayName: unknown }) => typeof p.displayName === "string")).toBe(true);
+    const me = await (await getMe(deps, withCookie(helper.cookie, "/api/me", "GET"))).json();
+    expect(me.members.map((m: { id: string }) => m.id)).not.toContain(dee.id);
+  });
+
+  it("shows someone who has no name yet nothing of the game, only that they must choose one", async () => {
+    await register(hostCookie, { broughtBy: ada.id });
+
+    expect(await (await getMe(deps, withCookie(dee.cookie, "/api/me", "GET"))).json()).toEqual({
+      memberId: dee.id,
+      displayName: null,
+      needsDisplayName: true,
+    });
+    const refused = await list(dee.cookie);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "name-required" });
+    expect((await mine(dee.cookie)).status).toBe(403);
+  });
+
+  it("appends someone to the end of the line when their first gift is registered after the draw, by a helper too", async () => {
     await registered(hostCookie, { broughtBy: ada.id });
     await registered(hostCookie, { broughtBy: bob.id });
     await registered(hostCookie, { broughtBy: helper.id });
     const before = await (await getHostGame(deps, hostId, gameId)).json();
-    expect((await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "host-late-join", version: before.board.version }))).status).toBe(200);
-
+    expect((await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "late-join", version: before.board.version }))).status).toBe(200);
     const [hostSeat] = await deps.db.select().from(members).where(eq(members.hostId, hostId));
-    const response = await register(hostCookie, { broughtBy: hostSeat!.id });
-    expect(response.status).toBe(201);
-    const after = await (await getHostGame(deps, hostId, gameId)).json();
-    expect(after.board.draw.order).toContain(hostSeat!.id);
-    expect(after.board.waiting).toContain(hostSeat!.id);
-    expect((await deps.db.select().from(members).where(eq(members.id, hostSeat!.id)))[0]!.plays).toBe(true);
+
+    // A helper brings Cy in, and the host brings themselves in; each is one player with one place at the end.
+    expect((await register(helper.cookie, { broughtBy: cy.id })).status).toBe(201);
+    expect((await register(hostCookie, { broughtBy: hostSeat!.id })).status).toBe(201);
+
+    const after = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    expect(after.draw.order.slice(3).sort()).toEqual([cy.id, hostSeat!.id].sort());
+    expect(after.waiting.slice(-2).sort()).toEqual([cy.id, hostSeat!.id].sort());
+    // More gifts from people already playing add to the pool, never another turn.
+    expect((await register(hostCookie, { broughtBy: cy.id })).status).toBe(201);
+    expect((await register(hostCookie, { broughtBy: ada.id })).status).toBe(201);
+    const later = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    expect(later.draw.order).toEqual(after.draw.order);
+    expect(later.waiting).toEqual(after.waiting);
+  });
+
+  it("cannot be undone into a gift with no turn: bringing someone in is not a step of its own", async () => {
+    await registered(hostCookie, { broughtBy: ada.id });
+    await registered(hostCookie, { broughtBy: bob.id });
+    await registered(hostCookie, { broughtBy: helper.id });
+    const before = await (await getHostGame(deps, hostId, gameId)).json();
+    await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "no-undo", version: before.board.version }));
+    await registered(hostCookie, { broughtBy: cy.id });
+
+    expect((await (await getHostGame(deps, hostId, gameId)).json()).board.lastStep).toBeNull();
+  });
+
+  it("will not take a gift for someone the host has removed from the game", async () => {
+    await registered(hostCookie, { broughtBy: ada.id });
+    await registered(hostCookie, { broughtBy: bob.id });
+    const board = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    await runDraw(deps, hostId, gameId, jsonRequest("/draw", "POST", { seed: "two", version: board.version }));
+    const drawn = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    const removal = await removePlayer(deps, hostId, gameId, bob.id, jsonRequest(`/x`, "POST", { version: drawn.version }));
+    expect(removal.status).toBe(200);
+
+    const refused = await register(hostCookie, { broughtBy: bob.id });
+    expect(refused.status).toBe(422);
+    expect((await refused.json()).error).toBe("unknown-member");
   });
 
   it("lets a helper register gifts, numbering them in order", async () => {
@@ -224,11 +302,12 @@ describe("registering a gift with a photo", () => {
     expect(response.status).toBe(400);
   });
 
-  it("tags only a playing member of this game as having brought the gift", async () => {
+  it("tags only a person in this game as having brought the gift", async () => {
     const other = await newGame((await insertHost("other@example.com")).hostId);
     const stranger = await seat(other, "Zed");
 
-    for (const broughtBy of [cy.id, stranger.id, "not-a-uuid", ""]) {
+    // Dee has not chosen a name, so is not in the game yet: tagging her would make a player nobody can see.
+    for (const broughtBy of [dee.id, stranger.id, "not-a-uuid", ""]) {
       const response = await register(hostCookie, { broughtBy });
       expect(response.status, broughtBy).toBe(422);
       expect((await response.json()).error).toBe("unknown-member");
@@ -326,11 +405,10 @@ describe("brought-by is hidden from players", () => {
     ]);
   });
 
-  it("lists the playing members for the host and helpers to choose from", async () => {
+  it("lists the people in the game for the host and helpers to choose from: named, whether or not they play yet", async () => {
     for (const cookie of [hostCookie, helper.cookie]) {
       const { players } = await (await list(cookie)).json();
-      const expected = cookie === hostCookie ? ["Ada", "Bob", "Hana", "Host"] : ["Ada", "Bob", "Hana"];
-      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(expected.sort());
+      expect(players.map((p: { displayName: string }) => p.displayName).sort()).toEqual(["Ada", "Bob", "Cy", "Hana", "Host"]);
       expect(Object.keys(players[0]).sort()).toEqual(["displayName", "host", "id"]);
     }
   });

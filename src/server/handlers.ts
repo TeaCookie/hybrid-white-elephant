@@ -117,13 +117,13 @@ export async function createGame(deps: Deps, hostId: string, request: Request): 
 
     const [game] = await tx.insert(games).values({ hostId }).returning({ id: games.id });
     if (!game) throw new Error("game insert returned no row");
-    // Every game starts with exactly one host member seat. It is not a player until the host registers a gift.
+    // Every game starts with exactly one host member seat. The host is a person in it from the start, never a helper,
+    // and a player only once they register a gift of their own.
     await tx.insert(members).values({
       gameId: game.id,
       hostId,
       emailCiphertext: encryptEmail(deps.emailKeys, host.email),
       emailHash: emailLookupHash(deps.emailKeys, host.email),
-      plays: false,
       displayName: "Host",
       displayNameKey: "host",
       claimedAt: deps.now(),
@@ -203,7 +203,7 @@ export async function updateRules(deps: Deps, hostId: string, gameId: string, re
 
 /** Where a game has got to, and how many are playing with how many gifts. */
 async function summary(deps: Deps, game: { id: string; endedAt: Date | null }, board: Board, history: GameEvent[]) {
-  const seats = await deps.db.select({ id: members.id, removedAt: members.removedAt }).from(members).where(eq(members.gameId, game.id));
+  const seats = await deps.db.select({ id: members.id, removedAt: members.removedAt, displayName: members.displayName }).from(members).where(eq(members.gameId, game.id));
   return { state: gameState(board, game.endedAt), players: gameRoster(board, history, seats).players.length, gifts: board.gifts.length };
 }
 

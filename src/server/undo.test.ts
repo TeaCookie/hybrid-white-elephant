@@ -25,9 +25,9 @@ type Seat = { id: string; cookie: string; name: string };
 let hostId: string;
 let hostCookie: string;
 let gameId: string;
-let ada: Seat; // plays
-let bob: Seat; // plays
-let hana: Seat; // plays
+let ada: Seat; // a player once a gift is registered for them
+let bob: Seat; // likewise
+let hana: Seat; // likewise
 let cy: Seat; // does not play; the helper
 
 /** Ada, Bob and Hana in draw order, once the game has been started. */
@@ -42,7 +42,7 @@ beforeEach(async () => {
   ada = await seat(gameId, "Ada");
   bob = await seat(gameId, "Bob");
   hana = await seat(gameId, "Hana");
-  cy = await seat(gameId, "Cy", { plays: false });
+  cy = await seat(gameId, "Cy");
 });
 
 afterAll(() => close());
@@ -62,10 +62,10 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, options: { plays?: boolean } = {}): Promise<Seat> {
+async function seat(game: string, name: string): Promise<Seat> {
   const [member] = await deps.db
     .insert(members)
-    .values({ gameId: game, plays: options.plays ?? true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+    .values({ gameId: game, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
     .returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
   await deps.db.insert(memberSessions).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2027-06-01") });
@@ -320,20 +320,22 @@ describe("the host's direct edits", () => {
 });
 
 describe("players after the draw", () => {
-  it("adds a seat that plays at the end of the line, and takes it out again", async () => {
+  it("puts a removed player back at the end of the line, and takes them out again", async () => {
     await startGame();
-    const dee = await seat(gameId, "Dee");
+    const last = order[1]!;
 
-    const added = await asHost(addPlayer, { memberId: dee.id });
+    expect((await asHostRemoving(last.id)).status).toBe(200);
+    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
+
+    const added = await asHost(addPlayer, { memberId: last.id });
     expect(added.status).toBe(200);
-    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[1]!.id, order[2]!.id, dee.id]);
+    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id, last.id]);
 
-    const removed = await asHostRemoving(dee.id);
-    expect(removed.status).toBe(200);
-    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[1]!.id, order[2]!.id]);
+    expect((await asHostRemoving(last.id)).status).toBe(200);
+    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
   });
 
-  it("refuses a seat that does not play, one from another game and a made-up one", async () => {
+  it("refuses a person with no gift, one from another game and a made-up one", async () => {
     await startGame();
     const otherGame = await newGame(hostId);
     const stranger = await seat(otherGame, "Eve");

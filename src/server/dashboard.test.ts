@@ -36,7 +36,7 @@ beforeEach(async () => {
   ada = await seat(gameId, "Ada");
   bob = await seat(gameId, "Bob");
   hana = await seat(gameId, "Hana");
-  cy = await seat(gameId, "Cy", false);
+  cy = await seat(gameId, "Cy");
 });
 
 afterAll(() => close());
@@ -56,10 +56,10 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, plays = true): Promise<Seat> {
+async function seat(game: string, name: string): Promise<Seat> {
   const [member] = await deps.db
     .insert(members)
-    .values({ gameId: game, plays, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+    .values({ gameId: game, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
     .returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
   await deps.db.insert(memberSessions).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2027-06-01") });

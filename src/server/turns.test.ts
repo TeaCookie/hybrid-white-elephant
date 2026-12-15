@@ -23,9 +23,9 @@ type Seat = { id: string; cookie: string; name: string };
 let hostId: string;
 let hostCookie: string;
 let gameId: string;
-let ada: Seat; // plays
-let bob: Seat; // plays
-let hana: Seat; // plays
+let ada: Seat; // a player once a gift is registered for them
+let bob: Seat; // likewise
+let hana: Seat; // likewise
 let cy: Seat; // does not play; the helper
 
 /** Ada, Bob and Hana in draw order, once the game has been started. */
@@ -40,7 +40,7 @@ beforeEach(async () => {
   ada = await seat(gameId, "Ada");
   bob = await seat(gameId, "Bob");
   hana = await seat(gameId, "Hana");
-  cy = await seat(gameId, "Cy", { plays: false });
+  cy = await seat(gameId, "Cy");
 });
 
 afterAll(() => close());
@@ -60,10 +60,10 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, options: { plays?: boolean } = {}): Promise<Seat> {
+async function seat(game: string, name: string): Promise<Seat> {
   const [member] = await deps.db
     .insert(members)
-    .values({ gameId: game, plays: options.plays ?? true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+    .values({ gameId: game, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
     .returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
   await deps.db.insert(memberSessions).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2027-06-01") });

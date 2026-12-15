@@ -1,9 +1,11 @@
-import { and, eq, isNull, isNotNull } from "drizzle-orm";
-import { deriveBoard, isGiftChoice } from "@/engine";
+import { and, eq } from "drizzle-orm";
+import { deriveBoard, isGiftChoice, registeredGifts } from "@/engine";
 import { members } from "@/db/schema";
 import type { Deps } from "./deps";
 import { loadHistory } from "./handlers";
+import { playerIds } from "./game-roster";
 import { UUID } from "./http";
+import { personIn } from "./seats";
 import { hostTurnAction } from "./turns";
 
 /** A gift number from a path, or null when it is not a whole number. */
@@ -46,8 +48,8 @@ export function setTurn(deps: Deps, hostId: string, gameId: string, request: Req
 
 /**
  * The host adds a player after the draw: `{ version, memberId, position? }`, where `position` is a place in the line still
- * to play (0 is next) and the default is the end. The seat must belong to this game, play, and have taken its seat and
- * chosen a name. It gets the next draw position, or its old one if it was removed before.
+ * to play (0 is next) and the default is the end. The seat must be a person in this game (named, not left) with a gift
+ * in it, because a gift is what makes a player. It gets the next draw position, or its old one if it was removed before.
  */
 export function addPlayer(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
   return hostTurnAction(
@@ -63,19 +65,13 @@ export function addPlayer(deps: Deps, hostId: string, gameId: string, request: R
     async (tx, command) => {
       if (command.type !== "AddPlayer") return null;
       if (!UUID.test(command.memberId)) return "unknown-member";
-      const [seat] = await tx
-        .select({ id: members.id })
-        .from(members)
-        .where(
-          and(
-            eq(members.id, command.memberId),
-            eq(members.gameId, gameId),
-            eq(members.plays, true),
-            isNull(members.removedAt),
-            isNotNull(members.displayName),
-          ),
-        );
-      return seat ? null : "unknown-member";
+      const [seat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.id, command.memberId), personIn(gameId)));
+      if (!seat) return "unknown-member";
+      const history = await loadHistory(tx, gameId);
+      // Removed from the game, the host may put them back; otherwise they must already have brought a gift.
+      const board = deriveBoard(history);
+      const hasGift = board.gifts.some((g) => registeredGifts(history).find((r) => r.number === g.number)?.broughtBy === seat.id);
+      return hasGift || board.removedPlayers.includes(seat.id) ? null : "unknown-member";
     },
   );
 }
@@ -96,14 +92,13 @@ export function removePlayer(deps: Deps, hostId: string, gameId: string, memberI
       return { type: "RemovePlayer", memberId, ...(gift === undefined ? {} : { gift }) };
     },
     async (tx) => {
-      // After the draw the log knows who plays. Before it, only the seats do.
-      if (deriveBoard(await loadHistory(tx, gameId)).draw) return null;
+      // After the draw the log knows who plays. Before it, a player is a person in the game with a gift in it.
+      const history = await loadHistory(tx, gameId);
+      const board = deriveBoard(history);
+      if (board.draw) return null;
       if (!UUID.test(memberId)) return "not-a-player";
-      const [seat] = await tx
-        .select({ id: members.id })
-        .from(members)
-        .where(and(eq(members.id, memberId), eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)));
-      return seat ? null : "not-a-player";
+      const [seat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.id, memberId), personIn(gameId)));
+      return seat && playerIds(board, history).has(seat.id) ? null : "not-a-player";
     },
   );
 }

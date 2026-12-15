@@ -33,7 +33,7 @@ async function joinGame(gameId: string, name: string): Promise<string> {
   try {
     const [member] = await db
       .insert(members)
-      .values({ gameId, plays: true, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
+      .values({ gameId, displayName: name, displayNameKey: name.toLowerCase(), claimedAt: new Date() })
       .returning({ id: members.id });
     return member!.id;
   } finally {
