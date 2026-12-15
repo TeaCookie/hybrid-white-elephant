@@ -64,6 +64,13 @@
       "when": 1797053517802,
       "tag": "0008_purge_stub",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797295762474,
+      "tag": "0009_display_name_not_blank",
+      "breakpoints": true
     }
   ]
 }

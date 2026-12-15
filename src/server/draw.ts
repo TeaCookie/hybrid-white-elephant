@@ -36,9 +36,29 @@ async function drawPlayers(db: Reader, gameId: string, { removedPlayers }: Board
 }
 
 /**
+ * How many would be left out of the draw only for want of a name: they play and have taken their seat, but stopped
+ * before choosing one. The draw waits for them, since it cannot be run again to include them.
+ */
+async function unnamedPlayers(db: Reader, gameId: string, { removedPlayers }: Board): Promise<number> {
+  const seats = await db
+    .select({ id: members.id })
+    .from(members)
+    .where(
+      and(
+        eq(members.gameId, gameId),
+        eq(members.plays, true),
+        isNull(members.removedAt),
+        isNotNull(members.claimedAt),
+        isNull(members.displayName),
+      ),
+    );
+  return seats.filter((seat) => !removedPlayers.includes(seat.id)).length;
+}
+
+/**
  * What the host's draw screen shows: how many players and gifts there are, why the draw is blocked if it is (the same
  * answer `runDraw` would give), the version to draw from, and the seed once it has run (when `players` is the number
- * who were drawn).
+ * who were drawn). `unnamed` comes with the "unnamed-players" block.
  */
 export async function getDrawStatus(deps: Deps, hostId: string, gameId: string): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
@@ -50,10 +70,18 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
   const board = deriveBoard(await loadHistory(deps.db, gameId));
   const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board)).length;
-  const blocked = board.draw ? null : drawBlock(board, players);
+  const unnamed = board.draw ? 0 : await unnamedPlayers(deps.db, gameId, board);
+  const blocked = board.draw ? null : unnamed > 0 ? ("unnamed-players" as const) : drawBlock(board, players);
 
   return json(
-    { version: board.version, players, gifts: board.gifts.length, blocked, seed: board.draw?.seed ?? null },
+    {
+      version: board.version,
+      players,
+      gifts: board.gifts.length,
+      blocked,
+      ...(unnamed > 0 ? { unnamed } : {}),
+      seed: board.draw?.seed ?? null,
+    },
     200,
     { "cache-control": "no-store" },
   );
@@ -61,7 +89,8 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
 /**
  * The host runs the draw: a shuffle of the players that sets the turn order, driven by a seed that is shown to
- * everyone. The players are the members who play, have taken their seat and chosen a display name. The host may
+ * everyone. The players are the members who play, have taken their seat and chosen a display name; while anyone who
+ * plays has taken a seat without choosing one, the draw is refused. The host may
  * supply the seed; otherwise one is made here. The draw is blocked when there are fewer gifts than players unless the
  * host knowingly overrides, and it can only run once, so the draw positions it records never change.
  */
@@ -96,6 +125,11 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
       actor: { memberId: hostId, role: "host" },
       now: deps.now(),
     });
+    // Refusals about who is asking, or what they were looking at, come first: they say nothing about the players.
+    if (decision.ok || decision.reason === "no-players" || decision.reason === "fewer-gifts-than-players") {
+      const unnamed = await unnamedPlayers(tx, gameId, deriveBoard(history));
+      if (unnamed > 0) return { kind: "unnamed", unnamed } as const;
+    }
     if (!decision.ok) {
       return { kind: "rejected", decision, gifts: deriveBoard(history).gifts.length, players: players.length } as const;
     }
@@ -107,6 +141,7 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
+  if (outcome.kind === "unnamed") return json({ error: "unnamed-players", unnamed: outcome.unnamed }, 422);
   if (outcome.kind === "rejected") {
     const { decision } = outcome;
     // The screen that blocks the draw says how many gifts and players there are.

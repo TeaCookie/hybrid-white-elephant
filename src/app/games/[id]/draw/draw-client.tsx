@@ -13,7 +13,8 @@ type DrawStatus = {
   version: number;
   players: number;
   gifts: number;
-  blocked: "no-players" | "fewer-gifts-than-players" | null;
+  blocked: "no-players" | "fewer-gifts-than-players" | "unnamed-players" | null;
+  unnamed?: number;
   seed: string | null;
 };
 type View = { kind: "loading" | "signed-out" | "missing" | "failed" } | { kind: "ready"; status: DrawStatus };
@@ -22,7 +23,11 @@ const STALE = "The game changed since you opened this screen, so the draw did no
 const NOT_RUN = "The draw did not run. Try again.";
 const OFFLINE = "We could not reach the server. Check your connection and try again.";
 
-function whyBlocked({ blocked, players, gifts }: DrawStatus): string {
+function whyBlocked({ blocked, players, gifts, unnamed }: DrawStatus): string {
+  if (blocked === "unnamed-players") {
+    const who = unnamed === 1 ? "1 player has" : `${unnamed} players have`;
+    return `${who} joined without choosing a display name. Ask them to open their invite link again.`;
+  }
   if (blocked === "no-players") return "No player has joined and chosen a display name yet.";
   const short = players - gifts;
   return `There ${short === 1 ? "is 1 fewer gift" : `are ${short} fewer gifts`} than players.`;

@@ -30,7 +30,8 @@ const after = (ms: number) => game.setNow(new Date(START.getTime() + ms));
 
 /** A game played until every gift is open, with an invite and a sign-in code on record, then ended at START. */
 async function playAndEnd() {
-  const invite = { emails: ["late@example.com"], permissionToInvite: true };
+  // Not a player: someone who plays and has no name would hold up the draw.
+  const invite = { emails: ["late@example.com"], permissionToInvite: true, plays: false };
   await inviteMembers(deps, game.hostId, game.gameId, jsonRequest("/invites", "POST", invite));
   const token = new URL(game.email.sent.at(-1)!.text.match(/http\S+token=\S+/)![0]).searchParams.get("token")!;
   await claimInvite(deps, jsonRequest("/claim", "POST", { token }));

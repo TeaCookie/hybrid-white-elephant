@@ -90,6 +90,19 @@ test.describe("the host's draw screen", () => {
     await expectPhoneFriendly(page);
   });
 
+  test("cannot be run while a player has joined without choosing a display name, and says why", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
+    await join(null);
+
+    await page.goto(`/games/${gameId}/draw`);
+
+    await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
+    await expect(runButton(page)).toHaveAccessibleDescription(
+      "1 player has joined without choosing a display name. Ask them to open their invite link again.",
+    );
+    await expectPhoneFriendly(page);
+  });
+
   test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {
     const gameId = await openDraw(page);
     const other = await page.context().newPage();
