@@ -10,6 +10,7 @@ async function reachNameStep(page: Page) {
   await expect(page.getByRole("heading", { level: 1, name: "Pick a display name" })).toBeVisible();
 }
 
+// No phone layout checks yet: the invite screens are unstyled until they are redesigned (#45, #47).
 test.describe("choosing a display name", () => {
   for (const [what, typed] of [["nothing", ""], ["only spaces", "   "]] as const) {
     test(`is refused with ${what} typed, saying why`, async ({ page }) => {

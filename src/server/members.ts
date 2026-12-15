@@ -416,7 +416,8 @@ function isUniqueViolation(error: unknown): boolean {
 
 /**
  * Saves a member's display name. Names lock at the draw, because the turn list shows them; a member who has none yet
- * is not in that list, so may still choose one. The game's row is locked while this checks, so a name cannot change in the middle of the draw.
+ * is not in that list, so may still choose one. The game's row is locked while this checks, so a name cannot change
+ * in the middle of the draw.
  */
 async function changeDisplayName(deps: Deps, gameId: string, memberId: string, displayName: string): Promise<"changed" | "locked"> {
   return deps.db.transaction(async (tx) => {

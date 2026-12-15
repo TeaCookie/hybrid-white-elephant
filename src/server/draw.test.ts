@@ -387,6 +387,18 @@ describe("a player who has joined without choosing a display name", () => {
     expect(await status()).toMatchObject({ players: 4, blocked: "fewer-gifts-than-players" });
   });
 
+  it("blocks the draw when they have a gift registered, even before taking their seat", async () => {
+    await registerGifts(3);
+    const eve = await seat(gameId, "Eve", { named: false, claimed: false });
+    const form = new FormData();
+    form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
+    form.set("broughtBy", eve.id);
+    expect((await registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId)).status).toBe(201);
+
+    expect(await status()).toMatchObject({ blocked: "unnamed-players", unnamed: 1 });
+    expect((await draw({ seed: "s" })).status).toBe(422);
+  });
+
   it("does not hold up the draw if they do not play", async () => {
     await registerGifts(3);
     await eveJoins({ plays: false });

@@ -98,7 +98,7 @@ test.describe("the host's draw screen", () => {
 
     await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
     await expect(runButton(page)).toHaveAccessibleDescription(
-      "1 player has joined without choosing a display name. Ask them to open their invite link again.",
+      "1 player has no display name yet. Ask them to open their invite link.",
     );
     await expectPhoneFriendly(page);
   });

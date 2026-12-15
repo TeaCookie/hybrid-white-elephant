@@ -26,7 +26,7 @@ const OFFLINE = "We could not reach the server. Check your connection and try ag
 function whyBlocked({ blocked, players, gifts, unnamed }: DrawStatus): string {
   if (blocked === "unnamed-players") {
     const who = unnamed === 1 ? "1 player has" : `${unnamed} players have`;
-    return `${who} joined without choosing a display name. Ask them to open their invite link again.`;
+    return `${who} no display name yet. Ask them to open their invite link.`;
   }
   if (blocked === "no-players") return "No player has joined and chosen a display name yet.";
   const short = players - gifts;
