@@ -5,6 +5,7 @@ import { listGames, MAX_ACTIVE_GAMES } from "@/server/handlers";
 import type { GameState } from "@/server/game-roster";
 import { signedInHost } from "@/server/page-session";
 import { productionDeps } from "@/server/production";
+import { LinkButton } from "@/ui/buttons";
 import { GameStateChip } from "@/ui/game-state";
 import { HostAccount } from "@/ui/host-account";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
@@ -64,6 +65,17 @@ export default async function GamesPage() {
           </p>
         </>
       )}
+      <Card>
+        <div className="we-stack" style={{ gap: 8 }}>
+          <h2 className="we-gift-label">Delete your account</h2>
+          <p className="we-muted" style={{ margin: 0 }}>
+            Deleting your account also deletes all your games and everything in them. This cannot be undone.
+          </p>
+          <LinkButton href="/account/delete">
+            Delete your account
+          </LinkButton>
+        </div>
+      </Card>
     </PageShell>
   );
 }
