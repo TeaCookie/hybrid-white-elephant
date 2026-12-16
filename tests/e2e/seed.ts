@@ -41,6 +41,14 @@ async function joinGame(gameId: string, name: string | null): Promise<string> {
   }
 }
 
+/** Registers a gift as the host (the context holds their session). A first gift is what makes someone a player. */
+async function giftFor(context: BrowserContext, gameId: string, broughtBy: string) {
+  const response = await context.request.post(`/api/games/${gameId}/gifts`, {
+    multipart: { photo: { name: "gift.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg()) }, broughtBy },
+  });
+  expect(response.status()).toBe(201);
+}
+
 /**
  * A signed-in host with a new game in the running app: the browser context gets the host's session. Accounts and seats
  * are written to the database (their emailed links stay inside the app's fake adapter); the game and its gifts go
@@ -65,16 +73,8 @@ export async function seedGame(context: BrowserContext, options: { players: stri
     const seats: string[] = [];
     for (const name of options.players) seats.push(await joinGame(gameId, name));
 
-    for (let i = 0; i < options.gifts; i++) {
-      const response = await context.request.post(`/api/games/${gameId}/gifts`, {
-        multipart: {
-          photo: { name: "gift.jpg", mimeType: "image/jpeg", buffer: Buffer.from(jpeg()) },
-          broughtBy: seats[i % seats.length]!,
-        },
-      });
-      expect(response.status()).toBe(201);
-    }
-    return { gameId, join: (name: string | null) => joinGame(gameId, name) };
+    for (let i = 0; i < options.gifts; i++) await giftFor(context, gameId, seats[i % seats.length]!);
+    return { gameId, join: (name: string | null) => joinGame(gameId, name), giftFor: (memberId: string) => giftFor(context, gameId, memberId) };
   } finally {
     await close();
   }

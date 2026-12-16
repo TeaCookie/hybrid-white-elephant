@@ -81,45 +81,6 @@ test.describe("the host's draw screen", () => {
     await expect(runButton(page)).toBeHidden();
   });
 
-  test("offers to register the missing gifts in place of starting the draw", async ({ page }) => {
-    const gameId = await openDraw(page, { players: PLAYERS, gifts: 1 });
-
-    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
-      "There are 2 fewer gifts than players, so 2 players would end up with no gift. Register 2 more gifts to start the draw.",
-    );
-    await expect(page.getByRole("link", { name: "Register 2 more gifts" })).toHaveAttribute("href", `/games/${gameId}/gifts`);
-    await expect(runButton(page)).toBeHidden();
-    await expect(page.getByRole("checkbox")).toHaveCount(0);
-    await expect(page.getByText("Every player can get a gift.")).toBeHidden();
-    // The rest of the screen is the same as when the draw can start.
-    await expect(seedBox(page)).toHaveValue(/^[a-z]+-[a-z]+-\d{4}$/);
-    await expect(page.getByText("Display names lock when you run the draw.")).toBeVisible();
-    await expectPhoneFriendly(page);
-  });
-
-  test("says it in the singular when one gift is missing", async ({ page }) => {
-    await openDraw(page, { players: PLAYERS, gifts: 2 });
-
-    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toContainText(
-      "There is 1 fewer gift than players, so 1 player would end up with no gift. Register 1 more gift to start the draw.",
-    );
-    await expect(page.getByRole("link", { name: "Register 1 more gift" })).toBeVisible();
-  });
-
-  test("moves focus to the heading when gifts become short as the draw is confirmed", async ({ page }) => {
-    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 3 });
-    await page.goto(`/games/${gameId}/draw`);
-    await runButton(page).click();
-    await join("Tomas");
-
-    await page.getByRole("button", { name: "Yes, run it" }).click();
-
-    await expect(page.getByRole("alert").filter({ hasText: "The game changed" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Register 1 more gift" })).toBeVisible();
-    await expect(page.getByRole("heading", { level: 1, name: "Run the draw" })).toBeFocused();
-    expect((await boardOf(page, gameId)).draw).toBeNull();
-  });
-
   test("cannot be run with no players (nobody has a gift registered), and says why", async ({ page }) => {
     await openDraw(page, { players: [], gifts: 0 });
 
@@ -158,11 +119,12 @@ test.describe("the host's draw screen", () => {
     await expect(page.getByRole("heading", { level: 1, name: "The draw has run" })).toBeVisible();
   });
 
-  test("does not run when a player joined after the screen was opened, until the host has seen the new count", async ({ page }) => {
-    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
+  test("does not run when a player was added after the screen was opened, until the host has seen the new count", async ({ page }) => {
+    const { gameId, join, giftFor } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
     await page.goto(`/games/${gameId}/draw`);
     await runButton(page).click();
-    await join("Tomas");
+    // Tomas joins, which changes nothing; his first gift is what makes him a player.
+    await giftFor(await join("Tomas"));
 
     await page.getByRole("button", { name: "Yes, run it" }).click();
 

@@ -54,8 +54,8 @@ const Gifts = ({ gifts }: { gifts: HomeGift[] }) => (
 
 /** Everyone listed here is in the game and so has a name; an invitation without one is never shown as a person. */
 function nameOf(member: { displayName: string; you: boolean; helper: boolean }) {
-  const roles = [member.you ? "you, host" : null, member.helper ? "helper" : null].filter(Boolean);
-  return roles.length > 0 ? `${member.displayName} (${roles.join(", ")})` : member.displayName;
+  const tags = [member.you ? "you" : null, member.helper ? "helper" : null].filter(Boolean);
+  return tags.length > 0 ? `${member.displayName} (${tags.join(", ")})` : member.displayName;
 }
 
 export default async function GameHomePage({ params }: { params: Promise<{ id: string }> }) {
