@@ -49,7 +49,7 @@ function lockMessage(until: Date | null, now: Date): string {
  * A host logs in with their email and password and lands on their games. Too many wrong attempts pause logging in for
  * a while; the screen says until when, and offers a password reset instead.
  */
-export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
+export function LoginFlow({ loggedOut, accountDeleted }: { loggedOut: boolean; accountDeleted?: boolean }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -131,7 +131,13 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
         {message.text}
       </WarnBanner>
     );
-  } else if (loggedOut) banner = <OkBanner>You're logged out. Your games are safe and waiting for you.</OkBanner>;
+  } else if (accountDeleted)
+    banner = (
+      <OkBanner>
+        Your account has been deleted. You're signed out and cannot log in with it. Your games were deleted too.
+      </OkBanner>
+    );
+  else if (loggedOut) banner = <OkBanner>You're logged out. Your games are safe and waiting for you.</OkBanner>;
 
   return (
     <PageShell>
