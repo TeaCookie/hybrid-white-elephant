@@ -7,6 +7,7 @@ import { SESSION_COOKIE } from "../../src/server/accounts";
 import { hashPassword, hashToken } from "../../src/server/passwords";
 import { jpeg } from "../photo-fixtures";
 import { databaseUrlFile } from "./database-url";
+import { lastEmailTo } from "./outbox";
 
 /**
  * A host account with a known password, written straight to the database (signing up for real would need the emailed
@@ -97,4 +98,23 @@ export async function seedInvite(browser: Browser): Promise<string> {
     await close();
     await context.close();
   }
+}
+
+/**
+ * One of the two opt-out links from a real invite email to a fresh address (the context holds the host's session):
+ * the app derives the token itself, so the link must come from its own email. Answers the path the link opens.
+ */
+export async function seedOptOutLink(context: BrowserContext, kind: "stop-emails" | "remove-me"): Promise<string> {
+  const { gameId } = await seedGame(context, { players: [], gifts: 0 });
+  const email = `optout-${randomBytes(6).toString("hex")}@example.com`;
+  const invited = await context.request.post(`/api/games/${gameId}/invites`, {
+    data: { permissionToInvite: true, emails: [email] },
+  });
+  expect(invited.status()).toBe(200);
+
+  const message = await lastEmailTo(email);
+  const match = message.text.match(new RegExp(`https?://[^\\s]+/optout\\?[^\\s]*kind=${kind}[^\\s]*`));
+  expect(match, `the invite email has no ${kind} link`).not.toBeNull();
+  const url = new URL(match![0]);
+  return `${url.pathname}${url.search}`;
 }
