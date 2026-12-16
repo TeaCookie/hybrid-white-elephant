@@ -417,17 +417,22 @@ function isUniqueViolation(error: unknown): boolean {
 /**
  * Saves a member's display name. Names lock at the draw, because the turn list shows them; a member who has none yet
  * is not in that list, so may still choose one. The game's row is locked while this checks, so a name cannot change
- * in the middle of the draw.
+ * in the middle of the draw. The seat is re-read under that lock: someone who left while this request was on its way
+ * has had their name deleted, and putting a name back on their removed seat would undo that.
  */
-async function changeDisplayName(deps: Deps, gameId: string, memberId: string, displayName: string): Promise<"changed" | "locked"> {
+async function changeDisplayName(deps: Deps, gameId: string, memberId: string, displayName: string): Promise<"changed" | "locked" | "gone"> {
   return deps.db.transaction(async (tx) => {
     await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).for("update");
-    const [member] = await tx.select({ displayName: members.displayName }).from(members).where(eq(members.id, memberId));
-    if (member?.displayName != null && deriveBoard(await loadHistory(tx, gameId)).draw) return "locked";
+    const [member] = await tx
+      .select({ displayName: members.displayName, removedAt: members.removedAt })
+      .from(members)
+      .where(eq(members.id, memberId));
+    if (!member || member.removedAt !== null) return "gone";
+    if (member.displayName != null && deriveBoard(await loadHistory(tx, gameId)).draw) return "locked";
     await tx
       .update(members)
       .set({ displayName, displayNameKey: displayName.normalize("NFKC").toLowerCase() })
-      .where(eq(members.id, memberId));
+      .where(and(eq(members.id, memberId), isNull(members.removedAt)));
     return "changed";
   });
 }
@@ -442,9 +447,9 @@ export async function setDisplayName(deps: Deps, request: Request): Promise<Resp
   if (!displayName) return json({ error: "invalid-display-name" }, 422);
 
   try {
-    if ((await changeDisplayName(deps, member.gameId, member.id, displayName)) === "locked") {
-      return json({ error: "names-locked" }, 409);
-    }
+    const outcome = await changeDisplayName(deps, member.gameId, member.id, displayName);
+    if (outcome === "locked") return json({ error: "names-locked" }, 409);
+    if (outcome === "gone") return json({ error: "not-found" }, 404);
   } catch (error) {
     if (isUniqueViolation(error)) return json({ error: "display-name-taken" }, 409);
     throw error;
@@ -477,9 +482,9 @@ export async function renameMember(
   if (!displayName) return json({ error: "invalid-display-name" }, 422);
 
   try {
-    if ((await changeDisplayName(deps, gameId, memberId, displayName)) === "locked") {
-      return json({ error: "names-locked" }, 409);
-    }
+    const outcome = await changeDisplayName(deps, gameId, memberId, displayName);
+    if (outcome === "locked") return json({ error: "names-locked" }, 409);
+    if (outcome === "gone") return json({ error: "not-found" }, 404);
   } catch (error) {
     if (isUniqueViolation(error)) return json({ error: "display-name-taken" }, 409);
     throw error;
