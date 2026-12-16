@@ -14,6 +14,7 @@ import { checkClock } from "./clock";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
+import { playerIds } from "./game-roster";
 import { accessTo, giftView, openedPhotoUrl, personFrom } from "./gifts";
 import { json } from "./http";
 
@@ -109,7 +110,45 @@ export async function getDashboard(deps: Deps, request: Request, gameId: string)
   const access = await accessTo(deps, request, gameId, false);
   if (access instanceof Response) return access;
 
-  const board = deriveBoard(await checkClock(deps, gameId));
+  const history = await checkClock(deps, gameId);
+  const board = deriveBoard(history);
   const names = await displayNames(deps.db, gameId);
-  return json(dashboardView(deps, gameId, board, names, access.role === "host"), 200, { "cache-control": "no-store" });
+  const person = personFrom(names);
+
+  // Everyone who has joined and stayed: named, not removed. An invitation has no name and never appears here.
+  const joined = [...names.entries()]
+    .filter(([memberId, displayName]) => displayName !== null && !board.removedPlayers.includes(memberId))
+    .map(([memberId]) => person(memberId));
+  const players = playerIds(board, history);
+  const participants = joined.filter((entry) => players.has(entry.memberId));
+  // The host acts through their seat, so their place in a list is the seat's id, not the account's.
+  const viewer = { memberId: access.role === "host" ? (access.hostMemberId ?? access.memberId) : access.memberId, role: access.role };
+  const helpers = board.helpers.filter((id) => names.get(id));
+
+  // Participation is the boundary (spec/product/dashboard.md): a plain member who has no gift in the game and is
+  // not in the turn order sees only the game name and who is taking part, never the gifts or the turn state.
+  // Helpers and the host keep the full view whatever they gave: helpers do the physical work from it.
+  if (access.role === "player" && !players.has(access.memberId)) {
+    return json(
+      {
+        id: gameId,
+        name: board.name,
+        drawn: board.draw !== null,
+        ended: board.ended,
+        limited: true as const,
+        viewer,
+        joined,
+        participants,
+        helpers,
+      },
+      200,
+      { "cache-control": "no-store" },
+    );
+  }
+
+  return json(
+    { ...dashboardView(deps, gameId, board, names, access.role === "host"), limited: false as const, viewer, joined, participants, helpers },
+    200,
+    { "cache-control": "no-store" },
+  );
 }

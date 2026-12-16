@@ -199,6 +199,42 @@ test.describe("the shared building blocks", () => {
     await expect(page.getByRole("link", { name: "Back to the home page" })).toHaveAttribute("href", "/");
   });
 
+  test("shows the turn order as a scrolling list of number, name and status, then every gift with its holder", async ({ page }) => {
+    await page.goto("/design");
+
+    await expect(page.getByRole("heading", { level: 2, name: "Turn list" })).toBeVisible();
+    // The turn list is only position, name and status, in a box of constant height that scrolls within itself:
+    // eight turns are listed, five fit, the rest are there to scroll to below the fold.
+    const turnList = page.getByRole("region", { name: "Turn order" });
+    await expect(turnList).toBeVisible();
+    expect(await turnList.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
+    expect((await turnList.boundingBox())?.height).toBe(348);
+    await expect(page.getByText("Jonas Park (You)")).toBeVisible();
+    await expect(page.getByText("Up now")).toBeVisible();
+    await expect(page.getByText("Waiting").first()).toBeVisible();
+    await expect(page.getByText("Alex Rivera", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Taylor Brooks", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Jordan Lee", { exact: true })).toHaveCount(1);
+    // Every gift is its own card below the list, naming who holds it — never who brought it.
+    await expect(page.getByRole("heading", { level: 2, name: "Gifts" })).toBeVisible();
+    const carousel = page.getByRole("region", { name: "Gifts" });
+    expect(await carousel.evaluate((el) => getComputedStyle(el).overflowX)).toBe("auto");
+    // The bar under the track is only as long as the app's column, not the full-bleed track.
+    const barWidth = await page.locator(".we-gift-scrollbar").evaluate((el) => el.getBoundingClientRect().width);
+    expect(barWidth).toBe(Math.min(560, page.viewportSize()?.width ?? 0));
+    await expect(page.getByText("Maya Chen", { exact: true })).toBeVisible();
+    await expect(page.getByText("Held by Maya Chen").first()).toBeVisible();
+    await expect(page.getByText("Gift 3")).toBeVisible();
+    await expect(page.getByText("Opened and locked")).toBeVisible();
+    await expect(page.getByRole("img", { name: /mustard-yellow scarf/ })).toBeVisible();
+    await expect(page.getByText("Held by Priya Nair")).toBeVisible();
+    await expect(page.getByText("Photo to follow")).toBeVisible();
+    await expect(page.getByText("Gift 20")).toHaveCount(1);
+    // One wrapped gift is waiting to be opened; the rest of the pool is just wrapped.
+    await expect(page.getByText("Waiting to be opened")).toBeVisible();
+    await expect(page.getByText(/brought by/i)).toHaveCount(0);
+  });
+
   test("a disabled button stays focusable from the keyboard and points at the text that says why", async ({ page }) => {
     await page.goto("/design");
 

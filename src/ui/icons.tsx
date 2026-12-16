@@ -47,6 +47,14 @@ export const WarningIcon = () => (
   </Icon>
 );
 
+export const GiftIcon = () => (
+  <Icon>
+    <rect x="3" y="8" width="18" height="13" rx="2" />
+    <path d="M12 8v13M3 12.5h18" />
+    <path d="M12 8c-3.5 0-5.5-1.8-4.5-3.8C8.3 2.6 11 4 12 8zM12 8c3.5 0 5.5-1.8 4.5-3.8C15.7 2.6 13 4 12 8z" />
+  </Icon>
+);
+
 export const MailIcon = () => (
   <Icon size={22} stroke={2.4}>
     <rect x="3" y="5" width="18" height="14" rx="2" />

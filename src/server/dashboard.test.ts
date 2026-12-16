@@ -101,6 +101,11 @@ type Dashboard = {
   name: string;
   version: number;
   drawn: boolean;
+  limited: boolean;
+  viewer: { memberId: string; role: string };
+  joined: { memberId: string; displayName: string | null }[];
+  participants: { memberId: string; displayName: string | null }[];
+  helpers: string[];
   seed: string | null;
   upNow: { memberId: string; displayName: string | null } | null;
   turnList: { position: number; memberId: string; displayName: string | null; upNow: boolean }[];
@@ -165,14 +170,39 @@ describe("the dashboard after the draw", () => {
     expect(board.turnList.filter((p) => p.upNow).map((p) => p.memberId)).toEqual([first.memberId]);
   });
 
-  it("is the same for the host, a helper-less player, and someone who does not play", async () => {
+  it("is the same for the host and a player, with who is asking and who has joined named", async () => {
     await registerGifts(3);
     await runTheDraw();
 
-    const [forHost, forPlayer, forSpectator] = await Promise.all([read(hostCookie), read(bob.cookie), read(cy.cookie)]);
+    const [forHost, forPlayer] = await Promise.all([read(hostCookie), read(bob.cookie)]);
 
-    expect(forPlayer).toEqual(forHost);
-    expect(forSpectator).toEqual(forHost);
+    // The same board either way; only who is asking differs.
+    expect({ ...forPlayer, viewer: forHost.viewer }).toEqual(forHost);
+    expect(forHost.limited).toBe(false);
+    expect(forHost.viewer.role).toBe("host");
+    // The host's place in a list is their seat, which is also among those who have joined.
+    expect(forHost.joined.map((p: { memberId: string }) => p.memberId)).toContain(forHost.viewer.memberId);
+    expect(forHost.joined.map((p: { displayName: string | null }) => p.displayName)).toEqual(expect.arrayContaining(["Ada", "Bob", "Cy", "Hana"]));
+    expect(forHost.participants.map((p: { displayName: string | null }) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
+    expect(forPlayer.viewer).toEqual({ memberId: bob.id, role: "player" });
+    expect(forPlayer.helpers).toEqual([]);
+  });
+
+  // The accepted participation decision (2026-12-08): before a first gift, a member sees only the game name and
+  // who is taking part — no gift pool, holders, turn state or seed, enforced here on the server, not in the UI.
+  it("gives someone who does not play only the game name and who is taking part", async () => {
+    await registerGifts(3);
+    await runTheDraw();
+
+    const forSpectator = await read(cy.cookie);
+    const text = JSON.stringify(forSpectator);
+
+    expect(forSpectator.limited).toBe(true);
+    expect(forSpectator.name).toBe("Office exchange");
+    expect(forSpectator.viewer).toEqual({ memberId: cy.id, role: "player" });
+    expect(forSpectator.participants.map((p: { displayName: string | null }) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
+    expect(forSpectator.joined.map((p: { displayName: string | null }) => p.displayName)).toEqual(expect.arrayContaining(["Ada", "Bob", "Cy", "Hana"]));
+    expect(text).not.toMatch(/Gift \d|photoUrl|turnList|upNow|seed|holder/i);
   });
 
   it("keeps the original draw positions while turns move on", async () => {

@@ -32,9 +32,16 @@
   --font-body:'Instrument Sans Variable','Instrument Sans',system-ui,sans-serif;
 }
 
-/* The page behind everything takes the theme's ground colour too, so overscroll never shows another colour. */
-html{background-color:var(--b50)}
-body{margin:0}
+/* The page behind everything takes the theme's ground colour too, so overscroll never shows another colour.
+   The page's own scrollbar wears the theme as well, in whichever of the three is chosen. */
+html{background-color:var(--b50);scrollbar-width:thin;scrollbar-color:var(--b500) var(--b100)}
+html::-webkit-scrollbar{width:12px}
+html::-webkit-scrollbar-track{background:var(--b50)}
+html::-webkit-scrollbar-thumb{background:var(--b500);border-radius:999px;border:3px solid var(--b50)}
+html::-webkit-scrollbar-thumb:hover{background:var(--b700)}
+/* clip guards the full-viewport carousel breakout from becoming a page sideways-scroll on desktop,
+   where 100vw includes the scrollbar's width; clip (unlike hidden) creates no scroll container */
+body{margin:0;overflow-x:clip}
 
 /* Pages that have not moved onto the page shell yet keep the spacing the old layout gave them.
    Remove this rule when the last page without a class on its <main> has been restyled. */
@@ -116,17 +123,19 @@ body > main:not([class]){padding:2rem 1rem}
 .we-opt input{flex:none;width:20px;height:20px;margin:0;accent-color:var(--b700)}
 .we-sw{flex:none;width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1.5px rgba(var(--sh),.25)}
 
-/* turn list */
-.we-turns{margin:0;padding:0;list-style:none;background:var(--paper);border-radius:var(--r-md);overflow:hidden;box-shadow:var(--shadow-1)}
-.we-turn{display:grid;grid-template-columns:28px 1fr auto;align-items:center;gap:8px;padding:13px 16px;border-top:1px solid var(--b100)}
-.we-turn:first-child{border-top:0}
-.we-turn-n{font-family:var(--font-display);font-weight:700;font-size:17px;color:var(--muted)}
-.we-turn-name{font-size:16px;font-weight:600}
-.we-turn-note{font-size:14px;font-weight:500;color:var(--muted);text-align:right}
-.we-turn-now{background:var(--b100)}
+/* turn list: no card behind it — each name is its own rounded pill with a drop shadow, air between pills */
+.we-turns{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:12px}
+.we-turn{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:12px;padding:12px 20px;background:var(--paper);border:1px solid var(--b100);border-radius:var(--r-md);box-shadow:var(--shadow-1)}
+.we-turn-n{font-family:var(--font-display);font-weight:700;font-size:22px;color:var(--muted)}
+.we-turn-name{font-size:20px;font-weight:600;min-width:0;overflow-wrap:anywhere}
+.we-turn-note{font-size:16px;font-weight:500;color:var(--muted);text-align:right}
+.we-turn-now{background:var(--b100);border-color:var(--b300)}
 .we-turn-now .we-turn-name{font-weight:700;color:var(--b900)}
 .we-turn-now .we-turn-n,.we-turn-now .we-turn-note{color:var(--b700);font-weight:700}
 .we-turn-wait .we-turn-name{color:var(--muted)}
+/* a turn already taken recedes: tinted ground and muted ink, while its "Done" word stays fully readable */
+.we-turn-done{background:var(--b50)}
+.we-turn-done .we-turn-name{color:var(--muted)}
 
 /* gift card */
 .we-gift{display:grid;grid-template-columns:96px 1fr;gap:14px;background:var(--paper);border-radius:var(--r-md);padding:12px;box-shadow:var(--shadow-1)}
@@ -134,6 +143,37 @@ body > main:not([class]){padding:2rem 1rem}
   background-image:repeating-linear-gradient(45deg,rgba(var(--b700-rgb),.09) 0 6px,transparent 6px 12px);box-shadow:inset 0 0 0 1px rgba(var(--b700-rgb),.14)}
 .we-pos{position:absolute;top:6px;left:6px;padding:1px 7px;border-radius:8px;background:var(--b900);color:#FFFFFF;font-family:var(--font-display);font-weight:700;font-size:13px;box-shadow:0 2px 4px rgba(var(--sh),.3)}
 .we-gift-label{font-family:var(--font-display);font-weight:700;font-size:17px;line-height:1.2;margin:0}
+/* the turn list: constant height (five turns visible), scrolling within itself so the gifts below never jump
+   when the order changes. Keyboard users can tab to it and scroll. Its bar wears the theme, like the page's.
+   It breaks out of the column to the device edges (the shell's 16px padding), so its bar sits at the edge
+   instead of squeezing the rows, and the list inside carries padding for the pills' shadows to fall into —
+   a shadow falling outside a scrollport is clipped invisible. */
+.we-turn-scroll{height:348px;overflow-y:auto;margin-inline:-16px;scrollbar-width:thin;scrollbar-color:var(--b500) var(--b100)}
+.we-turn-scroll .we-turns{padding:14px 16px 16px}
+.we-turn-scroll:focus-visible{outline:3px solid var(--b900);outline-offset:-3px}
+.we-turn-scroll::-webkit-scrollbar{width:10px}
+.we-turn-scroll::-webkit-scrollbar-track{background:var(--b100);border-radius:999px}
+.we-turn-scroll::-webkit-scrollbar-thumb{background:var(--b500);border-radius:999px;border:2px solid var(--b100)}
+.we-turn-scroll::-webkit-scrollbar-thumb:hover{background:var(--b700)}
+/* the gifts carousel: tall cards sideways across the full width of the device, snapping card by card.
+   The wrap breaks out of the centred column in both directions to the viewport edges (the negative margins
+   cancel half the containing block on each side), so the shell's margin and max-width no longer clip it.
+   Snap maths, for viewport width V, card width W and left inset P: card i snaps to scroll offset i*(W+gap),
+   and the last card can only reach its snap point when max-scroll allows it, i.e. when P + right-pad + W
+   >= V. The right padding below is exactly V - W - P (never below 0), so snapping holds at every width
+   while the peeking card still runs off the edge at rest. scroll-padding-left matches the left inset:
+   padding alone does not inset the snapport, so without it the first card snaps flush to the edge.
+   The native bar is hidden; the custom bar under the track is only as long as the shell's column
+   (see .we-gift-scrollbar). */
+.we-gift-carousel-wrap{margin-inline:calc(50% - 50vw)}
+.we-gift-carousel{display:flex;gap:14px;overflow-x:auto;padding:14px max(0px, calc(100vw - min(240px, 78vw) - max(16px, calc((100vw - 560px) / 2 + 16px)))) 16px max(16px, calc((100vw - 560px) / 2 + 16px));scroll-snap-type:x mandatory;scroll-padding-left:max(16px, calc((100vw - 560px) / 2 + 16px));scrollbar-width:none}
+.we-gift-carousel:focus-visible{outline:3px solid var(--b900);outline-offset:-3px}
+.we-gift-carousel::-webkit-scrollbar{display:none}
+.we-gift-scrollbar{height:10px;width:min(560px, 100%);margin:2px auto 0;border-radius:999px;background:var(--b100);position:relative}
+.we-gift-scrollbar-thumb{position:absolute;top:0;bottom:0;border-radius:999px;background:var(--b500);border:2px solid var(--b100);box-sizing:border-box;cursor:grab;touch-action:none}
+.we-gift-scrollbar-thumb:active{cursor:grabbing}
+.we-gift-carousel-wrap:hover .we-gift-scrollbar-thumb{background:var(--b700)}
+.we-gift-tall{display:flex;flex-direction:column;gap:10px;flex:none;width:min(240px,78vw);scroll-snap-align:start}
 .we-gift-alt{margin:0;font-size:13px;line-height:1.35;color:var(--muted)}
 .we-holder{font-size:14px;font-weight:600}
 
