@@ -18,13 +18,13 @@ export type HomeGift = {
   locked: boolean;
   holder: { memberId: string; displayName: string | null } | null;
 };
+/** A person in the game. Always named: an invitation without a name is not a member and is not listed here. */
 export type HomeMember = {
   memberId: string;
-  displayName: string | null;
+  displayName: string;
   you: boolean;
-  joined: boolean;
-  /** Set up not to take turns, so no gift is expected from them. */
-  helperOnly: boolean;
+  /** Appointed by the host to do the physical work. A helper may or may not be a player; the host never is one. */
+  helper: boolean;
 };
 
 export type HostGameHome = {
@@ -32,7 +32,7 @@ export type HostGameHome = {
   state: GameState;
   /** Those taking part, each with what they brought. */
   players: (HomeMember & { gifts: HomeGift[] })[];
-  /** Members not taking part, for want of a gift. */
+  /** People in the game who are not playing, for want of a gift. */
   withoutGift: HomeMember[];
   /** Gifts still in the game whose bringer is no longer playing. */
   otherGifts: HomeGift[];
@@ -51,8 +51,6 @@ export async function hostGameHome(deps: Deps, hostId: string, gameId: string): 
       id: members.id,
       displayName: members.displayName,
       hostId: members.hostId,
-      plays: members.plays,
-      claimedAt: members.claimedAt,
       removedAt: members.removedAt,
     })
     .from(members)
@@ -76,12 +74,10 @@ export async function hostGameHome(deps: Deps, hostId: string, gameId: string): 
   };
   const member = (seat: (typeof seats)[number]): HomeMember => ({
     memberId: seat.id,
-    displayName: seat.displayName,
+    // The roster only holds people in the game, who all have a name.
+    displayName: seat.displayName ?? "",
     you: seat.hostId !== null,
-    // The host's own seat is never claimed by link: the host is already here.
-    joined: seat.hostId !== null || seat.claimedAt !== null,
-    // The host's seat starts as not playing, until the host registers a gift of their own.
-    helperOnly: !seat.plays && seat.hostId === null,
+    helper: board.helpers.includes(seat.id),
   });
 
   const roster = gameRoster(board, history, seats);

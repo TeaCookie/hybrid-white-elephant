@@ -11,7 +11,8 @@ type Gift = {
   /** Only the host is sent this. */
   broughtBy?: { id: string; displayName: string | null };
 };
-type Player = { id: string; displayName: string | null; host?: boolean };
+/** A person in the game. The server never offers anyone without a name, so there is no unnamed fallback to show. */
+type Person = { id: string; displayName: string; host?: boolean };
 type View = "loading" | "staff" | "player" | "signed-out" | "missing";
 
 /** Signed photo links last 15 minutes, so the list is fetched again well before they lapse. */
@@ -21,14 +22,14 @@ const ERRORS: Record<string, string> = {
   "unsupported-photo-type": "That file is not a photo this app can use. Try taking the picture again.",
   "photo-too-large": "That photo is too large.",
   "photo-required": "Choose a photo first.",
-  "unknown-member": "Choose which player brought this gift.",
+  "unknown-member": "Choose which person brought this gift. Anyone who has not joined and chosen a name cannot be chosen.",
   "alt-text-too-long": "Describe the gift in 500 characters or fewer.",
 };
 
 export function GiftsClient({ gameId }: { gameId: string }) {
   const [view, setView] = useState<View>("loading");
   const [gifts, setGifts] = useState<Gift[]>([]);
-  const [players, setPlayers] = useState<Player[]>([]);
+  const [players, setPlayers] = useState<Person[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [formKey, setFormKey] = useState(0);
@@ -124,9 +125,9 @@ export function GiftsClient({ gameId }: { gameId: string }) {
               <option value="" disabled>
                 Choose a player
               </option>
-              {players.map((p, i) => (
+              {players.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.host ? `${p.displayName ?? "Host"} (host)` : p.displayName ?? `Player ${i + 1} (not joined yet)`}
+                  {p.host ? `${p.displayName} (host)` : p.displayName}
                 </option>
               ))}
             </select>

@@ -4,16 +4,24 @@ A web app for running a white elephant gift exchange across a team that is never
 
 ## Language
 
+**Invitation**:
+An email address and a personal link the host has sent, before its holder has entered a name. It is not someone in the game: it is never listed to players or in any roster, cannot be tagged with a gift, drawn, appointed a helper or renamed by the host, and sees nothing of the game. The host sees pending invitations apart from the people, by address. It becomes a **Person** only when its holder enters a name themselves.
+_Avoid_: Unnamed member, pending player, invisible player
+
+**Person**:
+Someone in a game: a seat with a name that has not left or been removed. Has no account: their identity is their seat in one game, reached through a personal link. Everyone listed anywhere, offered when tagging who brought a gift, or counted is a person. A person may be a **Player**, a **Helper**, both or neither.
+_Avoid_: User, participant, member (an invitation is a member row too, but not a person)
+
 **Host**:
-The supervisor-level person who creates and runs a game. Has an account (email and password). May also play.
+The supervisor-level person who creates and runs a game. Has an account (email and password). Is a **Person** in their own game from the moment it exists, through a seat that is theirs alone. Never a **Helper**, because host powers already include a helper's. A **Player** only once a gift is registered for them, like anyone else.
 _Avoid_: Admin, organizer, owner
 
 **Helper**:
-A member the host appoints to do the physical work: photograph gifts, open picked gifts, confirm them, and undo recent mistakes. May be a non-playing member. Nobody confirms their own turn.
+A **Person** other than the **Host** whom the host appoints to do the physical work: photograph gifts, open picked gifts, confirm them, and undo recent mistakes. May or may not be a **Player**; a player can be a helper and stays a player. Nobody confirms their own turn. An **Invitation** cannot be a helper.
 _Avoid_: Moderator, assistant
 
 **Player**:
-A person who takes turns in the game. Has no account: their identity is their seat (a membership) in one game, reached through a personal link.
+A **Person** with a gift in the game, or already in the **Turn order**. Never stored: it follows from the gifts, so registering someone's first gift makes them a player, and a player gets one turn however many gifts they bring. After the draw that first gift also puts them at the end of the **Turn order**, in the same step. The host is a player on the same terms as anyone else.
 _Avoid_: User, participant, member (when the person is taking turns)
 
 **Gift**:
@@ -105,7 +113,8 @@ _Avoid_: Open game, live game
 
 ## Relationships
 
-- A **Host** creates a game and appoints zero or more **Helpers**; every **Player** has exactly one seat in exactly one game.
+- A **Host** creates a game and appoints zero or more **Helpers**, who are **Persons** other than the host; every **Person** has exactly one seat in exactly one game.
+- An **Invitation** becomes a **Person** when its holder enters a name, and a **Player** when a gift is registered for them. Until the first, nothing in the game can refer to it.
 - A game has one current **Rule version**; the **Host** alone edits the **Rules**, and each edit adds a new version going forward only.
 - A **Gift** is brought by one **Player**, and that tag stays hidden from players until the reveal at the end.
 - A **Pending pick** turns into a held **Gift** when a **Helper** or the **Host** confirms it; the person confirming is never the player whose turn it is.

@@ -18,11 +18,11 @@ const { deps, photos, close } = createTestDeps(START);
 let hostId: string;
 let hostCookie: string;
 let gameId: string;
-let ada: Seat; // plays
-let bob: Seat; // plays
-let hana: Seat; // plays
-let cy: Seat; // does not play
-let dee: Seat; // invited to play, but has not taken the seat
+let ada: Seat; // a person who can bring a gift
+let bob: Seat; // a person who can bring a gift
+let hana: Seat; // a person who can bring a gift
+let cy: Seat; // a person in the game who never brings a gift, so never plays
+let dee: Seat; // invited and has taken the link, but has not chosen a display name yet: not in the game
 
 type Seat = { id: string; cookie: string; name: string };
 
@@ -34,8 +34,8 @@ beforeEach(async () => {
   ada = await seat(gameId, "Ada");
   bob = await seat(gameId, "Bob");
   hana = await seat(gameId, "Hana");
-  cy = await seat(gameId, "Cy", { plays: false });
-  dee = await seat(gameId, "Dee", { named: false, claimed: false });
+  cy = await seat(gameId, "Cy");
+  dee = await seat(gameId, "Dee", { named: false });
 });
 
 afterAll(() => close());
@@ -55,13 +55,12 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, options: { plays?: boolean; named?: boolean; claimed?: boolean } = {}): Promise<Seat> {
+async function seat(game: string, name: string, options: { named?: boolean; claimed?: boolean } = {}): Promise<Seat> {
   const named = options.named ?? true;
   const [member] = await deps.db
     .insert(members)
     .values({
       gameId: game,
-      plays: options.plays ?? true,
       displayName: named ? name : null,
       displayNameKey: named ? name.toLowerCase() : null,
       claimedAt: (options.claimed ?? true) ? new Date() : null,
@@ -78,7 +77,7 @@ function withCookie(cookie: string | null, url: string, method: string, body?: B
   return new Request(`http://localhost${url}`, { method, headers, body });
 }
 
-/** Registers `count` gifts, each brought by someone who plays. */
+/** Registers `count` gifts, brought in turn by Ada, Bob and Hana. Each of them is a player once they have one. */
 async function registerGifts(count: number, game = gameId, cookie = hostCookie) {
   const bringers = [ada, bob, hana];
   for (let i = 0; i < count; i++) {
@@ -110,7 +109,7 @@ type DrawBody = {
 };
 
 describe("running the draw", () => {
-  it("shuffles the players who have taken a seat and chosen a name, and starts the first turn", async () => {
+  it("shuffles the people who have a gift in the game, and starts the first turn", async () => {
     await registerGifts(3);
 
     const response = await draw({ seed: "sleigh-bells" });
@@ -119,7 +118,7 @@ describe("running the draw", () => {
     const body: DrawBody = await response.json();
     expect(body.draw.seed).toBe("sleigh-bells");
     expect(body.draw.overridden).toBe(false);
-    // Ada, Bob and Hana play and have names. Cy does not play, and Dee has not joined.
+    // Ada, Bob and Hana brought gifts. Cy is in the game with no gift, and Dee has no name so is not in it at all.
     expect(body.draw.order.map((p) => p.position)).toEqual([1, 2, 3]);
     expect(body.draw.order.map((p) => p.memberId).sort()).toEqual([ada.id, bob.id, hana.id].sort());
     expect(body.draw.order.map((p) => p.displayName).sort()).toEqual(["Ada", "Bob", "Hana"]);
@@ -144,23 +143,32 @@ describe("running the draw", () => {
     expect(body.board.draw?.seed).toBe(body.draw.seed);
   });
 
-  it("is blocked when there are fewer gifts than players, and says how many of each", async () => {
+  it("draws only the people who have a gift in the game, so nobody is drawn without one", async () => {
     await registerGifts(2);
 
-    const response = await draw({ seed: "s" });
+    const body: DrawBody = await (await draw({ seed: "s" })).json();
 
-    expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ error: "fewer-gifts-than-players", gifts: 2, players: 3 });
-    expect((await (await getHostGame(deps, hostId, gameId)).json()).board.draw).toBeNull();
+    // Hana has no gift yet, so she is not a player and has no turn; Cy and Dee never had one.
+    expect(body.draw.order.map((p) => p.displayName).sort()).toEqual(["Ada", "Bob"]);
+    expect(body.draw.overridden).toBe(false);
   });
 
-  it("goes ahead with fewer gifts when the host knowingly overrides, and records it", async () => {
+  it("gives someone with several gifts one place in the order", async () => {
+    await registerGifts(5);
+
+    const body: DrawBody = await (await draw({ seed: "s" })).json();
+
+    expect(body.draw.order).toHaveLength(3);
+    expect(new Set(body.draw.order.map((p) => p.memberId)).size).toBe(3);
+  });
+
+  it("has no override for a short gift pool: asking for one changes nothing", async () => {
     await registerGifts(2);
 
-    const response = await draw({ seed: "s", overrideShortGifts: true });
+    const body: DrawBody = await (await draw({ seed: "s", overrideShortGifts: true })).json();
 
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as DrawBody).draw.overridden).toBe(true);
+    expect(body.draw.overridden).toBe(false);
+    expect(body.draw.order).toHaveLength(2);
   });
 
   it("is fine with spare gifts", async () => {
@@ -184,10 +192,7 @@ describe("running the draw", () => {
     expect(board.draw.order).toEqual(first.draw.order.map((p) => p.memberId));
   });
 
-  it("refuses a draw with nobody to draw", async () => {
-    await deps.db.update(members).set({ plays: false }).where(eq(members.gameId, gameId));
-    await registerGiftEvents();
-
+  it("refuses a draw with nobody to draw: people with no gift are not players", async () => {
     const response = await draw({ seed: "s" });
 
     expect(response.status).toBe(422);
@@ -253,7 +258,7 @@ describe("what the host sees before running the draw", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
-    // Ada, Bob and Hana. Cy does not play, and Dee has not joined.
+    // Ada, Bob and Hana. Cy has no gift, and Dee has no name yet.
     expect(await response.json()).toEqual({
       version: await boardVersion(),
       players: 3,
@@ -263,15 +268,13 @@ describe("what the host sees before running the draw", () => {
     });
   });
 
-  it("says why the draw is blocked when there are fewer gifts than players", async () => {
+  it("counts only people with a gift as players", async () => {
     await registerGifts(2);
 
-    expect(await (await status()).json()).toMatchObject({ players: 3, gifts: 2, blocked: "fewer-gifts-than-players" });
+    expect(await (await status()).json()).toMatchObject({ players: 2, gifts: 2, blocked: null });
   });
 
   it("says why the draw is blocked when nobody can be drawn", async () => {
-    await deps.db.update(members).set({ plays: false }).where(eq(members.gameId, gameId));
-
     expect(await (await status()).json()).toMatchObject({ players: 0, blocked: "no-players" });
   });
 
@@ -355,64 +358,48 @@ describe("display names lock at the draw", () => {
   });
 });
 
-describe("a player who has joined without choosing a display name", () => {
-  /** Eve takes her seat and stops before the name step. */
-  const eveJoins = (options: { plays?: boolean } = {}) => seat(gameId, "Eve", { ...options, named: false });
-  const status = async () => (await getDrawStatus(deps, hostId, gameId)).json();
-
-  it("blocks the draw on the host's screen, saying how many there are", async () => {
-    await registerGifts(3);
-    await eveJoins();
-
-    expect(await status()).toMatchObject({ players: 3, blocked: "unnamed-players", unnamed: 1 });
-  });
-
-  it("is refused by the server too, override or not", async () => {
-    await registerGifts(3);
-    await eveJoins();
-
-    const response = await draw({ seed: "s", overrideShortGifts: true });
-
-    expect(response.status).toBe(422);
-    expect(await response.json()).toEqual({ error: "unnamed-players", unnamed: 1 });
-    expect((await status()).seed).toBeNull();
-  });
-
-  it("is included, and counted against the gifts, once they choose a name", async () => {
-    await registerGifts(3);
-    const eve = await eveJoins();
-    const request = withCookie(eve.cookie, "/api/me/display-name", "POST", JSON.stringify({ displayName: "Eve" }));
-    expect((await setDisplayName(deps, request)).status).toBe(200);
-
-    expect(await status()).toMatchObject({ players: 4, blocked: "fewer-gifts-than-players" });
-  });
-
-  it("blocks the draw when they have a gift registered, even before taking their seat", async () => {
-    await registerGifts(3);
-    const eve = await seat(gameId, "Eve", { named: false, claimed: false });
+describe("someone who has taken their seat without choosing a display name", () => {
+  /** Eve takes her link and stops before the name step: an invitation, not a person in the game. */
+  const eveJoins = () => seat(gameId, "Eve", { named: false });
+  const chooseName = (who: Seat, displayName: string) =>
+    setDisplayName(
+      deps,
+      new Request("http://localhost/api/me/display-name", {
+        method: "PUT",
+        headers: { cookie: who.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      }),
+    );
+  const registerGiftFor = (broughtBy: string) => {
     const form = new FormData();
     form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
-    form.set("broughtBy", eve.id);
-    expect((await registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId)).status).toBe(201);
+    form.set("broughtBy", broughtBy);
+    return registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId);
+  };
+  const status = async () => (await getDrawStatus(deps, hostId, gameId)).json();
 
-    expect(await status()).toMatchObject({ blocked: "unnamed-players", unnamed: 1 });
-    expect((await draw({ seed: "s" })).status).toBe(422);
-  });
-
-  it("does not hold up the draw if they do not play", async () => {
+  it("does not hold the draw up: they are not a player, so there is nobody to wait for", async () => {
     await registerGifts(3);
-    await eveJoins({ plays: false });
+    await eveJoins();
 
-    expect((await draw({ seed: "s" })).status).toBe(200);
+    expect(await status()).toMatchObject({ players: 3, blocked: null });
+    expect(await status()).not.toHaveProperty("unnamed");
+    const drawn: DrawBody = await (await draw({ seed: "s" })).json();
+    expect(drawn.draw.order).toHaveLength(3);
   });
 
-  it("does not hold up the draw once the host has removed them", async () => {
+  it("joins the game, with a turn, only by choosing a name and having a gift registered for them", async () => {
     await registerGifts(3);
     const eve = await eveJoins();
-    const removal = jsonRequest("/players", "DELETE", { version: await boardVersion() });
-    expect((await removePlayer(deps, hostId, gameId, eve.id, removal)).status).toBe(200);
-
     expect((await draw({ seed: "s" })).status).toBe(200);
+
+    expect((await registerGiftFor(eve.id)).status).toBe(422);
+    expect((await chooseName(eve, "Eve")).status).toBe(200);
+    expect((await registerGiftFor(eve.id)).status).toBe(201);
+
+    const board = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    expect(board.draw.order).toHaveLength(4);
+    expect(board.draw.order.at(-1)).toBe(eve.id);
   });
 });
 
@@ -424,15 +411,3 @@ describe("the database", () => {
     }
   });
 });
-
-/** Gifts without the photo flow, for the game that has no one who plays. */
-async function registerGiftEvents() {
-  const form = new FormData();
-  form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
-  form.set("broughtBy", ada.id);
-  // Ada no longer plays, so the host cannot tag her; turn her back on just for this registration.
-  await deps.db.update(members).set({ plays: true }).where(eq(members.id, ada.id));
-  const response = await registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId);
-  expect(response.status).toBe(201);
-  await deps.db.update(members).set({ plays: false }).where(eq(members.id, ada.id));
-}

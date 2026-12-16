@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
-import { decide, deriveBoard, drawBlock, registeredGifts, type GameEvent } from "@/engine";
+import { decide, deriveBoard, drawBlock, type Board, type GameEvent } from "@/engine";
 import { gameEvents, games, members } from "@/db/schema";
 import type { Deps } from "./deps";
+import { playerIds } from "./game-roster";
 import { loadHistory, rejection } from "./handlers";
 import { json, readObject, UUID } from "./http";
+import { personIn } from "./seats";
 import { sendTurnEmails } from "./turn-emails";
 
 type Reader = Parameters<typeof loadHistory>[0];
@@ -24,30 +26,20 @@ export function drawPositions(order: readonly string[], names: Map<string, strin
 }
 
 /**
- * Who the draw would include now (`ready`: they play and have a display name, which for most means they took their
- * seat), and how many it would leave out only for want of a name (`unnamed`: they play and have taken their seat or
- * had a gift registered). The draw waits for the latter, since it cannot be run again to include them. A player the
- * host has removed keeps their seat but does not play.
+ * The members the draw would include now: the people in the game (named, not left) who have a gift in it. Someone
+ * with no gift is not playing, and an invitation with no name is not in the game at all. A player the host has removed
+ * keeps their seat but does not play.
  */
-async function drawPlayers(db: Reader, gameId: string, history: GameEvent[]): Promise<{ ready: string[]; unnamed: number }> {
-  const { removedPlayers } = deriveBoard(history);
-  const bringers = new Set(registeredGifts(history).map((gift) => gift.broughtBy));
-  const seats = (
-    await db
-      .select({ id: members.id, displayName: members.displayName, claimedAt: members.claimedAt })
-      .from(members)
-      .where(and(eq(members.gameId, gameId), eq(members.plays, true), isNull(members.removedAt)))
-  ).filter((seat) => !removedPlayers.includes(seat.id));
-  return {
-    ready: seats.filter((seat) => seat.displayName !== null).map((seat) => seat.id),
-    unnamed: seats.filter((seat) => seat.displayName === null && (seat.claimedAt !== null || bringers.has(seat.id))).length,
-  };
+async function drawPlayers(db: Reader, gameId: string, board: Board, history: readonly GameEvent[]): Promise<string[]> {
+  const seats = await db.select({ id: members.id }).from(members).where(personIn(gameId));
+  const players = playerIds(board, history);
+  return seats.map((seat) => seat.id).filter((id) => players.has(id));
 }
 
 /**
  * What the host's draw screen shows: how many players and gifts there are, why the draw is blocked if it is (the same
  * answer `runDraw` would give), the version to draw from, and the seed once it has run (when `players` is the number
- * who were drawn). `unnamed` comes with the "unnamed-players" block.
+ * who were drawn).
  */
 export async function getDrawStatus(deps: Deps, hostId: string, gameId: string): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
@@ -59,20 +51,11 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
   const history = await loadHistory(deps.db, gameId);
   const board = deriveBoard(history);
-  const now = board.draw ? null : await drawPlayers(deps.db, gameId, history);
-  const players = board.draw ? board.draw.order.length : now!.ready.length;
-  const unnamed = now?.unnamed ?? 0;
-  const blocked = board.draw ? null : unnamed > 0 ? ("unnamed-players" as const) : drawBlock(board, players);
+  const players = board.draw ? board.draw.order.length : (await drawPlayers(deps.db, gameId, board, history)).length;
+  const blocked = board.draw ? null : drawBlock(board, players);
 
   return json(
-    {
-      version: board.version,
-      players,
-      gifts: board.gifts.length,
-      blocked,
-      ...(unnamed > 0 ? { unnamed } : {}),
-      seed: board.draw?.seed ?? null,
-    },
+    { version: board.version, players, gifts: board.gifts.length, blocked, seed: board.draw?.seed ?? null },
     200,
     { "cache-control": "no-store" },
   );
@@ -80,10 +63,9 @@ export async function getDrawStatus(deps: Deps, hostId: string, gameId: string):
 
 /**
  * The host runs the draw: a shuffle of the players that sets the turn order, driven by a seed that is shown to
- * everyone. The players are the members who play and have chosen a display name; while anyone who plays is missing one
- * they should have (see `drawPlayers`), the draw is refused. The host may
- * supply the seed; otherwise one is made here. The draw is blocked when there are fewer gifts than players unless the
- * host knowingly overrides, and it can only run once, so the draw positions it records never change.
+ * everyone. The players are the people in the game who have a gift in it. The host may
+ * supply the seed; otherwise one is made here. Everyone drawn has a gift in the game, so there are never fewer gifts than
+ * players and nothing to override. It can only run once, so the draw positions it records never change.
  */
 export async function runDraw(deps: Deps, hostId: string, gameId: string, request: Request): Promise<Response> {
   if (!UUID.test(gameId)) return json({ error: "not-found" }, 404);
@@ -95,7 +77,6 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
   }
   if (body.seed !== undefined && typeof body.seed !== "string") return json({ error: "invalid-seed" }, 422);
   const seed = body.seed ?? randomBytes(8).toString("hex");
-  const overrideShortGifts = body.overrideShortGifts === true;
 
   const outcome = await deps.db.transaction(async (tx) => {
     // Locking the game's row makes the draw and anything else that changes the game take turns.
@@ -107,18 +88,15 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
     if (!game) return { kind: "not-found" } as const;
 
     const history = await loadHistory(tx, gameId);
-    const { ready: players, unnamed } = await drawPlayers(tx, gameId, history);
+    const players = await drawPlayers(tx, gameId, deriveBoard(history), history);
 
     const decision = decide({
       history,
-      command: { type: "RunDraw", seed, players, overrideShortGifts },
+      command: { type: "RunDraw", seed, players },
       version,
       actor: { memberId: hostId, role: "host" },
       now: deps.now(),
     });
-    // Refusals about who is asking, or what they were looking at, come first: they say nothing about the players.
-    const aboutPlayers = decision.ok || decision.reason === "no-players" || decision.reason === "fewer-gifts-than-players";
-    if (aboutPlayers && unnamed > 0) return { kind: "unnamed", unnamed } as const;
     if (!decision.ok) {
       return { kind: "rejected", decision, gifts: deriveBoard(history).gifts.length, players: players.length } as const;
     }
@@ -130,7 +108,6 @@ export async function runDraw(deps: Deps, hostId: string, gameId: string, reques
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
-  if (outcome.kind === "unnamed") return json({ error: "unnamed-players", unnamed: outcome.unnamed }, 422);
   if (outcome.kind === "rejected") {
     const { decision } = outcome;
     // The screen that blocks the draw says how many gifts and players there are.

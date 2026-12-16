@@ -2,10 +2,10 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq } from "drizzle-orm";
 import { games, members } from "@/db/schema";
 import { createGameFixture } from "../../tests/game-fixture";
-import { listGames } from "./handlers";
+import { getHostGame, listGames } from "./handlers";
 import { removePlayer } from "./host-edits";
+import { appointHelper } from "./members";
 import { hostGameHome } from "./host-games";
-import { runDraw } from "./draw";
 import { registerGift } from "./gifts";
 import { jpeg } from "../../tests/photo-fixtures";
 import { jsonRequest } from "../../tests/support";
@@ -77,7 +77,7 @@ describe("a game's home for its host", () => {
 
   it("keeps the gifts of someone who has left on show", async () => {
     await game.startGame();
-    await deps.db.update(members).set({ removedAt: deps.now(), displayName: null }).where(eq(members.id, game.ada.id));
+    await deps.db.update(members).set({ removedAt: deps.now(), displayName: null, displayNameKey: null }).where(eq(members.id, game.ada.id));
 
     const body = await home();
     expect(names(body.players)).toEqual(["Bob", "Hana"]);
@@ -98,26 +98,48 @@ describe("a game's home for its host", () => {
     expect(await listed()).toMatchObject({ players: 2, gifts: 3 });
   });
 
-  it("keeps someone who was drawn without a gift among the players", async () => {
+  it("lists someone with no gift apart from the players until one is registered for them", async () => {
     await game.startGame();
-    await deps.db.insert(members).values({ gameId: game.gameId, displayName: "Dee", displayNameKey: "dee", claimedAt: deps.now() });
+    const [dee] = await deps.db
+      .insert(members)
+      .values({ gameId: game.gameId, displayName: "Dee", displayNameKey: "dee", claimedAt: deps.now() })
+      .returning({ id: members.id });
     expect(names((await home()).withoutGift)).toContain("Dee");
+    expect(names((await home()).players)).not.toContain("Dee");
 
-    await game.reset();
-    await deps.db.insert(members).values({ gameId: game.gameId, displayName: "Dee", displayNameKey: "dee", claimedAt: deps.now() });
-    const draw = { seed: "sleigh-bells", version: await game.version(), overrideShortGifts: true };
-    for (const bringer of game.players) await registerFor(bringer.id);
-    draw.version = await game.version();
-    expect((await runDraw(deps, game.hostId, game.gameId, jsonRequest("/draw", "POST", draw))).status).toBe(200);
+    await registerFor(dee!.id);
 
     expect(names((await home()).players)).toContain("Dee");
-    expect(await listed()).toMatchObject({ players: 4, gifts: 3 });
+    expect(names((await home()).withoutGift)).not.toContain("Dee");
+    expect(await listed()).toMatchObject({ players: 4, gifts: 4 });
   });
 
-  it("tells a helper who does not play apart from someone yet to bring a gift", async () => {
+  it("never lists an invitation that has no name, whether or not its link has been used", async () => {
+    await game.startGame();
+    await deps.db.insert(members).values({ gameId: game.gameId });
+    await deps.db.insert(members).values({ gameId: game.gameId, claimedAt: deps.now() });
+
+    const body = await home();
+
+    expect([...body.players, ...body.withoutGift].every((m: { displayName: unknown }) => typeof m.displayName === "string")).toBe(true);
+    expect(body.players).toHaveLength(3);
+    expect(body.withoutGift).toHaveLength(2);
+    expect(await listed()).toMatchObject({ players: 3 });
+  });
+
+  it("marks helpers, whether or not they play, and shows the host as a person who is never one", async () => {
+    await game.startGame();
+    const hostSeat = (await home()).withoutGift[0];
     const cy = (await home()).withoutGift.find((m: { displayName: string }) => m.displayName === "Cy");
-    expect(cy).toMatchObject({ helperOnly: true });
-    expect((await home()).withoutGift[0]).toMatchObject({ you: true, helperOnly: false });
+    expect(cy).toMatchObject({ helper: true });
+    expect(hostSeat).toMatchObject({ you: true, helper: false });
+    expect((await home()).players.every((p: { you: boolean }) => !p.you)).toBe(true);
+
+    // A player can be a helper too.
+    const [ada] = (await home()).players.filter((p: { displayName: string }) => p.displayName === "Ada");
+    const board = (await (await getHostGame(deps, game.hostId, game.gameId)).json()).board;
+    await appointHelper(deps, game.hostId, game.gameId, jsonRequest("/helpers", "POST", { version: board.version, memberId: ada.memberId }));
+    expect((await home()).players.find((p: { displayName: string }) => p.displayName === "Ada")).toMatchObject({ helper: true });
   });
 
   it("answers another host's game as one that does not exist", async () => {

@@ -175,7 +175,14 @@ export type GameEvent =
   /** The host set whose turn it is. `waiting` is the new line, the new holder still in it: the turn-start event that follows takes them out. */
   | { type: "TurnSet"; memberId: string; waiting: string[]; at: string }
   /** A player joined the turn order after the draw, or came back after being removed. `waiting` is the new line. */
-  | { type: "PlayerAdded"; memberId: string; waiting: string[]; at: string }
+  | {
+      type: "PlayerAdded";
+      memberId: string;
+      waiting: string[];
+      at: string;
+      /** Set when someone became a player by having their first gift registered after the draw. That is not a step of its own: it goes with the gift, so undo can never leave a gift in play with no turn behind it. */
+      viaGift?: true;
+    }
   /**
    * A player left the turn order. Their draw position stays in the draw, and what they held returns to the pool. `self`
    * records that they left of their own accord, which nothing can take back; otherwise the host removed them.
@@ -421,6 +428,7 @@ export type Rejection =
   | "invalid-gift-choice"
   | "member-already-holds-gift"
   | "no-turn-under-way"
+  | "closed-to-new-players"
   | "nothing-to-undo"
   | "host-only-step"
   | "undo-limit-reached"
@@ -1007,7 +1015,7 @@ function stepOf(event: GameEvent): { kind: StepKind; hostOnly: boolean } | null 
     case "TurnSet":
       return { kind: "set-turn", hostOnly: true };
     case "PlayerAdded":
-      return { kind: "add-player", hostOnly: true };
+      return event.viaGift ? null : { kind: "add-player", hostOnly: true };
     case "PlayerRemoved":
       // Leaving of one's own accord is not a step: it can never be taken back.
       return event.self ? null : { kind: "remove-player", hostOnly: true };
@@ -1306,10 +1314,18 @@ export function decide({ history, command, version, actor, now }: DecideInput): 
       const altText = (command.altText ?? "").trim();
       if ([...altText].length > MAX_ALT_TEXT_LENGTH) return { ok: false, reason: "alt-text-too-long" };
       const number = board.gifts.length + board.withdrawnGifts.length + 1;
-      return {
-        ok: true,
-        events: [{ type: "GiftRegistered", number, label: `Gift ${number}`, broughtBy, photoKey: command.photoKey, altText, at }],
-      };
+      const events: GameEvent[] = [
+        { type: "GiftRegistered", number, label: `Gift ${number}`, broughtBy, photoKey: command.photoKey, altText, at },
+      ];
+      // A first gift makes someone a player. Once the draw has run, that puts them at the end of the line still to play,
+      // as part of the same step: they get one turn however many gifts they bring, and nobody has a gift with no turn.
+      // Once the regular turns are over nobody new can join, so a gift from someone not already playing is refused.
+      if (board.draw && !board.draw.order.includes(broughtBy)) {
+        if (board.departed.includes(broughtBy)) return { ok: false, reason: "already-left" };
+        if (!board.turnHolder) return { ok: false, reason: "closed-to-new-players" };
+        events.push({ type: "PlayerAdded", memberId: broughtBy, waiting: [...board.waiting, broughtBy], at, viaGift: true });
+      }
+      return { ok: true, events };
     }
     case "SetGiftAltText": {
       if (!board.created) return { ok: false, reason: "game-not-created" };

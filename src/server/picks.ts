@@ -97,6 +97,8 @@ async function turnAction(
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
   if (me.gameId !== gameId) return json({ error: "not-found" }, 404);
+  // A seat with no name is an invitation, not a player.
+  if (me.displayName === null) return json({ error: "name-required" }, 403);
 
   const body = await readObject(request);
   if (!body) return json({ error: "invalid-json" }, 400);

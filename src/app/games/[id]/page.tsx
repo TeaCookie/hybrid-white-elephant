@@ -52,9 +52,10 @@ const Gifts = ({ gifts }: { gifts: HomeGift[] }) => (
   </ul>
 );
 
-function nameOf(member: { displayName: string | null; you: boolean; joined: boolean }) {
-  const name = member.displayName ?? (member.joined ? "No name yet" : "Not joined yet");
-  return member.you ? `${name} (you)` : name;
+/** Everyone listed here is in the game and so has a name; an invitation without one is never shown as a person. */
+function nameOf(member: { displayName: string; you: boolean; helper: boolean }) {
+  const tags = [member.you ? "you" : null, member.helper ? "helper" : null].filter(Boolean);
+  return tags.length > 0 ? `${member.displayName} (${tags.join(", ")})` : member.displayName;
 }
 
 export default async function GameHomePage({ params }: { params: Promise<{ id: string }> }) {
@@ -86,7 +87,7 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
                 <Gifts gifts={player.gifts} />
               ) : (
                 <p className="we-muted" style={{ margin: 0 }}>
-                  Playing, with no gift registered.
+                  Playing, with no gift of theirs in the game now.
                 </p>
               )}
             </MemberCard>
@@ -101,7 +102,7 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
             {game.withoutGift.map((member) => (
               <MemberCard key={member.memberId} name={nameOf(member)}>
                 <p className="we-muted" style={{ margin: 0 }}>
-                  {member.helperOnly ? "Helping, not playing." : "Not playing until a gift is registered."}
+                  {member.helper ? "Helping. Plays once a gift is registered for them." : "Not playing until a gift is registered."}
                 </p>
               </MemberCard>
             ))}

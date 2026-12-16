@@ -31,13 +31,12 @@ export function createGameFixture(start: Date) {
     return { hostId: host!.id, cookie: `${SESSION_COOKIE}=${token}` };
   }
 
-  async function seat(gameId: string, name: string, plays = true): Promise<Seat> {
+  async function seat(gameId: string, name: string): Promise<Seat> {
     const address = `${name.toLowerCase()}@example.com`;
     const [member] = await deps.db
       .insert(members)
       .values({
         gameId,
-        plays,
         displayName: name,
         displayNameKey: name.toLowerCase(),
         claimedAt: new Date(),
@@ -75,21 +74,26 @@ export function createGameFixture(start: Date) {
       fixture.gameId = (await created.json()).id;
       fixture.players = [await seat(fixture.gameId, "Ada"), await seat(fixture.gameId, "Bob"), await seat(fixture.gameId, "Hana")];
       fixture.ada = fixture.players[0]!;
-      fixture.cy = await seat(fixture.gameId, "Cy", false);
+      fixture.cy = await seat(fixture.gameId, "Cy");
     },
 
     async version(): Promise<number> {
       return (await (await getHostGame(deps, fixture.hostId, fixture.gameId)).json()).board.version;
     },
 
-    /** Registers the gifts, appoints Cy as the helper and runs the draw. */
-    async startGame() {
+    /** Registers one gift for each of Ada, Bob and Hana, which is what makes them players. Cy brings none. */
+    async registerGifts() {
       for (const bringer of fixture.players) {
         const form = new FormData();
         form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
         form.set("broughtBy", bringer.id);
         expect((await registerGift(deps, request(fixture.hostCookie, form), fixture.gameId)).status).toBe(201);
       }
+    },
+
+    /** Registers the gifts, appoints Cy as the helper and runs the draw. */
+    async startGame() {
+      await fixture.registerGifts();
       const helper = { version: await fixture.version(), memberId: fixture.cy.id };
       expect((await appointHelper(deps, fixture.hostId, fixture.gameId, jsonRequest("/helpers", "POST", helper))).status).toBe(200);
       const draw = { seed: "sleigh-bells", version: await fixture.version() };

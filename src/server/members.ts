@@ -7,6 +7,8 @@ import type { Deps } from "./deps";
 import { loadHistory, rejection } from "./handlers";
 import { leaveSeat } from "./leaving";
 import { ownGame } from "./own-game";
+import { playerIds } from "./game-roster";
+import { isPerson, personIn } from "./seats";
 import {
   decryptEmail,
   emailLookupHash,
@@ -53,8 +55,6 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
   if (!Array.isArray(emails) || emails.length === 0 || emails.length > MAX_INVITES_PER_REQUEST) {
     return json({ error: "invalid-emails" }, 422);
   }
-  if (body.plays !== undefined && typeof body.plays !== "boolean") return json({ error: "invalid-plays" }, 422);
-  const plays = body.plays ?? true;
 
   const [game] = await deps.db
     .select({ id: games.id })
@@ -77,7 +77,7 @@ export async function inviteMembers(deps: Deps, hostId: string, gameId: string, 
     const emailHash = emailLookupHash(deps.emailKeys, address);
     const [created] = await deps.db
       .insert(members)
-      .values({ gameId, emailCiphertext: encryptEmail(deps.emailKeys, address), emailHash, plays })
+      .values({ gameId, emailCiphertext: encryptEmail(deps.emailKeys, address), emailHash })
       .onConflictDoNothing({ target: [members.gameId, members.emailHash] })
       .returning();
     const [member] = created
@@ -136,8 +136,8 @@ ${DO_NOT_FORWARD} To sign in on another device later, open the same link there a
 export type CurrentMember = {
   id: string;
   gameId: string;
+  /** Null until they have chosen one. Until then they hold a seat but are not yet a person in the game. */
   displayName: string | null;
-  plays: boolean;
 };
 
 /** The member a request's session cookie belongs to, or null when there is none, it expired, or the seat was removed. */
@@ -145,7 +145,7 @@ export async function currentMember(deps: Deps, request: Request): Promise<Curre
   const token = readCookie(request, MEMBER_COOKIE);
   if (!token) return null;
   const [row] = await deps.db
-    .select({ id: members.id, gameId: members.gameId, displayName: members.displayName, plays: members.plays })
+    .select({ id: members.id, gameId: members.gameId, displayName: members.displayName })
     .from(memberSessions)
     .innerJoin(members, eq(members.id, memberSessions.memberId))
     .where(
@@ -452,7 +452,10 @@ export async function setDisplayName(deps: Deps, request: Request): Promise<Resp
   return json({ displayName });
 }
 
-/** The host renames any current member of their game, to fix a name that is unclear. The same rules apply as for a player's own choice. */
+/**
+ * The host renames any person in their game, to fix a name that is unclear. The same rules apply as for a player's own
+ * choice. It cannot name an invitation: someone is in the game only once they have entered a name themselves.
+ */
 export async function renameMember(
   deps: Deps,
   hostId: string,
@@ -469,9 +472,7 @@ export async function renameMember(
     .select({ id: members.id })
     .from(members)
     .innerJoin(games, eq(games.id, members.gameId))
-    .where(
-      and(eq(members.id, memberId), eq(members.gameId, gameId), eq(games.hostId, hostId), isNull(members.removedAt)),
-    );
+    .where(and(eq(members.id, memberId), eq(games.hostId, hostId), personIn(gameId)));
   if (!member) return json({ error: "not-found" }, 404);
   if (!displayName) return json({ error: "invalid-display-name" }, 422);
 
@@ -508,23 +509,31 @@ export async function emailsSentToday(deps: Deps, hostId: string, gameId: string
   return json({ date, sent: row?.n ?? 0 });
 }
 
-/** The signed-in member's own view: the game board and who else has taken a seat, by display name only. Never an email. */
+/**
+ * The signed-in member's own view: the game board and who else is in the game, by display name only. Never an email.
+ * Someone who has not chosen a name yet is not in the game, so they are told to choose one and shown nothing else, and
+ * they never appear in anyone else's list.
+ */
 export async function getMe(deps: Deps, request: Request): Promise<Response> {
   const me = await currentMember(deps, request);
   if (!me) return json({ error: "not-signed-in" }, 401);
-  const board = deriveBoard(await loadHistory(deps.db, me.gameId));
+  if (me.displayName === null) return json({ memberId: me.id, displayName: null, needsDisplayName: true });
+
+  const history = await loadHistory(deps.db, me.gameId);
+  const board = deriveBoard(history);
+  const players = playerIds(board, history);
   const roster = await deps.db
-    .select({ id: members.id, displayName: members.displayName, plays: members.plays, host: isNotNull(members.hostId) })
+    .select({ id: members.id, displayName: members.displayName, host: isNotNull(members.hostId) })
     .from(members)
-    .where(and(eq(members.gameId, me.gameId), isNull(members.removedAt), isNotNull(members.displayName)))
+    .where(personIn(me.gameId))
     .orderBy(asc(members.createdAt), asc(members.id));
   return json({
     memberId: me.id,
     displayName: me.displayName,
-    plays: me.plays,
+    player: players.has(me.id),
     helper: board.helpers.includes(me.id),
     game: { id: me.gameId, board },
-    members: roster.map((m) => ({ ...m, helper: board.helpers.includes(m.id) })),
+    members: roster.map((m) => ({ ...m, player: players.has(m.id), helper: board.helpers.includes(m.id) })),
   });
 }
 
@@ -573,25 +582,34 @@ export async function listMembers(deps: Deps, hostId: string, gameId: string): P
     .where(ownGame(hostId, gameId));
   if (!game) return json({ error: "not-found" }, 404);
 
-  const board = deriveBoard(await loadHistory(deps.db, gameId));
+  const history = await loadHistory(deps.db, gameId);
+  const board = deriveBoard(history);
+  const players = playerIds(board, history);
   const rows = await deps.db
     .select()
     .from(members)
     .where(and(eq(members.gameId, gameId), isNull(members.removedAt)))
     .orderBy(asc(members.createdAt), asc(members.id));
+  const email = (m: (typeof rows)[number]) => (m.emailCiphertext ? decryptEmail(deps.emailKeys, m.emailCiphertext) : null);
+  const people = rows.filter(isPerson);
   return json({
-    members: rows.map((m) => ({
+    // People in the game. Only they can be made helpers, tagged with a gift or drawn.
+    members: people.map((m) => ({
       id: m.id,
       host: m.hostId !== null,
-      email: m.emailCiphertext ? decryptEmail(deps.emailKeys, m.emailCiphertext) : null,
+      email: email(m),
       displayName: m.displayName,
-      plays: m.plays,
+      player: players.has(m.id),
       helper: board.helpers.includes(m.id),
-      claimed: m.claimedAt !== null,
       emailsStopped: m.emailsStoppedAt !== null,
       // Removed by the host. The seat and its address stay until the purge.
       outOfGame: board.removedPlayers.includes(m.id),
     })),
+    // Invitations nobody has answered with a name yet. They are addresses, not people: there is no name to show, and
+    // nothing in the game can refer to them.
+    invitations: rows
+      .filter((m) => !isPerson(m))
+      .map((m) => ({ id: m.id, email: email(m), opened: m.claimedAt !== null, emailsStopped: m.emailsStoppedAt !== null })),
   });
 }
 
@@ -621,12 +639,15 @@ export async function appointHelper(deps: Deps, hostId: string, gameId: string, 
     const [member] = await tx
       .select({ id: members.id, hostId: members.hostId })
       .from(members)
-      .where(and(eq(members.id, memberId), eq(members.gameId, gameId), isNull(members.removedAt)));
+      .where(and(eq(members.id, memberId), personIn(gameId)));
+    // Only a person can help: an invitation that has not been given a name is not in the game yet.
     if (!member) return { kind: "unknown-member" } as const;
-    if (member.hostId === hostId) return { kind: "host-cannot-be-helper" } as const;
+    if (member.hostId !== null) return { kind: "host-cannot-be-helper" } as const;
 
     const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));
     const history = await loadHistory(tx, gameId);
+    // A player the host has removed from the game is no longer in it, so cannot be appointed either.
+    if (deriveBoard(history).removedPlayers.includes(memberId)) return { kind: "unknown-member" } as const;
     const decision = decide({
       history,
       command: { type: "AppointHelper", memberId },

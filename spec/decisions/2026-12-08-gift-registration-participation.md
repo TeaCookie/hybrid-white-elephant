@@ -42,6 +42,10 @@ Joining and leaving otherwise follow the same rules that currently apply to play
 
 The change is how someone becomes a participant: registering a first gift, rather than setting a separate participation flag or explicitly adding them to the draw.
 
+## Addendum: people, invitations and helpers (2026-12-14)
+
+The same principle is applied to membership. A seat is only a **person** in the game once its holder has entered a name; until then it is an **invitation**, which is never shown, drawn, tagged with a gift, appointed a helper or renamed by the host. `members.plays` has been removed, and the short-gift override can no longer be used through the draw endpoint, since everyone drawn has a gift. The host is a person from the start and never a helper; a player may be a helper. A first gift registered after the draw appends the new player to the turn queue as part of registering the gift (an unundoable `PlayerAdded` marked `viaGift`), whoever registers it, and is refused once the regular turns are over.
+
 ## Terminology
 
 Move away from presenting **Draw** as the central game concept:
