@@ -30,7 +30,7 @@ export function PageShell({
         </div>
         {account}
       </header>
-      <main className="we-shell-main">{children}</main>
+      <main id="main" className="we-shell-main">{children}</main>
       {footer ? <footer className="we-shell-foot">{footer}</footer> : null}
     </div>
   );

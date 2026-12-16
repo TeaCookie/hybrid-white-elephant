@@ -9,11 +9,13 @@ import {
   STEAL_REJECTION_MESSAGES,
   type Board,
   type BoardGift,
+  type GameEvent,
 } from "@/engine";
 import { checkClock } from "./clock";
 import type { Deps } from "./deps";
 import { displayNames, drawPositions } from "./draw";
 import { stablePhotoExpiry } from "./gift-photos";
+import { playerIds } from "./game-roster";
 import { accessTo, giftView, openedPhotoUrl, personFrom } from "./gifts";
 import { json } from "./http";
 
@@ -102,6 +104,46 @@ export function dashboardView(deps: Deps, gameId: string, board: Board, names: M
 }
 
 /**
+ * Who has joined and stayed, who of them is taking part, and who helps. Everyone who has joined and stayed is
+ * named and not removed: an invitation has no name and never appears here. Taking part comes from `playerIds`:
+ * a gift in the game, or already in the turn order.
+ */
+function rosterView(board: Board, names: Map<string, string | null>, players: Set<string>) {
+  const person = personFrom(names);
+  const joined = [...names.entries()]
+    .filter(([memberId, displayName]) => displayName !== null && !board.removedPlayers.includes(memberId))
+    .map(([memberId]) => person(memberId));
+  return {
+    joined,
+    participants: joined.filter((entry) => players.has(entry.memberId)),
+    helpers: board.helpers.filter((id) => names.get(id)),
+  };
+}
+
+/**
+ * The full dashboard as one viewer sees it: the board, who is asking, and who has joined and is taking part.
+ * Every endpoint that returns a dashboard returns this shape, so an accepted or stale action answers with the
+ * same board a poll would, for the person who acted. The host acts through their seat, so a host viewer's
+ * place in a list is the seat's id, not the account's; callers pass that id as the viewer's memberId.
+ */
+export function dashboardFor(
+  deps: Deps,
+  gameId: string,
+  board: Board,
+  history: readonly GameEvent[],
+  names: Map<string, string | null>,
+  viewer: { memberId: string; role: string },
+  forHost = false,
+) {
+  return {
+    ...dashboardView(deps, gameId, board, names, forHost),
+    limited: false as const,
+    viewer,
+    ...rosterView(board, names, playerIds(board, history)),
+  };
+}
+
+/**
  * The dashboard for one game. Screens poll this every 15 to 30 seconds, so it is never cached and its photo
  * links stay the same between polls. Each poll also applies anything the working-day clock has made due.
  */
@@ -109,7 +151,32 @@ export async function getDashboard(deps: Deps, request: Request, gameId: string)
   const access = await accessTo(deps, request, gameId, false);
   if (access instanceof Response) return access;
 
-  const board = deriveBoard(await checkClock(deps, gameId));
+  const history = await checkClock(deps, gameId);
+  const board = deriveBoard(history);
   const names = await displayNames(deps.db, gameId);
-  return json(dashboardView(deps, gameId, board, names, access.role === "host"), 200, { "cache-control": "no-store" });
+  const players = playerIds(board, history);
+  const roster = rosterView(board, names, players);
+  // The host acts through their seat, so their place in a list is the seat's id, not the account's.
+  const viewer = { memberId: access.role === "host" ? (access.hostMemberId ?? access.memberId) : access.memberId, role: access.role };
+
+  // Participation is the boundary (spec/product/dashboard.md): a plain member who has no gift in the game and is
+  // not in the turn order sees only the game name and who is taking part, never the gifts or the turn state.
+  // Helpers and the host keep the full view whatever they gave: helpers do the physical work from it.
+  if (access.role === "player" && !players.has(access.memberId)) {
+    return json(
+      {
+        id: gameId,
+        name: board.name,
+        drawn: board.draw !== null,
+        ended: board.ended,
+        limited: true as const,
+        viewer,
+        ...roster,
+      },
+      200,
+      { "cache-control": "no-store" },
+    );
+  }
+
+  return json(dashboardFor(deps, gameId, board, history, names, viewer, access.role === "host"), 200, { "cache-control": "no-store" });
 }

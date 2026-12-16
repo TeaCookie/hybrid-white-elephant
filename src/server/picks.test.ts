@@ -99,6 +99,7 @@ async function startGame(seed = "sleigh-bells") {
 }
 
 type Dashboard = {
+  viewer: { memberId: string; role: string };
   version: number;
   upNow: { memberId: string; displayName: string | null } | null;
   pendingPick: { memberId: string; displayName: string | null; giftNumber: number } | null;
@@ -284,7 +285,9 @@ describe("confirming a pick", () => {
       holder: { memberId: first.id, displayName: first.name },
       photoToFollow: false,
     });
-    expect(await dashboard()).toEqual(body.dashboard);
+    // The same board a poll returns; only who is asking differs (the helper confirmed, Ada polls).
+    const polled = await dashboard();
+    expect(polled).toEqual({ ...body.dashboard, viewer: polled.viewer });
     expect(photos.keys().filter((key) => key.startsWith(`games/${gameId}/opened/`))).toHaveLength(1);
   });
 
@@ -624,7 +627,9 @@ describe("stealing a gift", () => {
 
     expect(response.status).toBe(200);
     const board = await dashboard();
-    expect((await response.json()).dashboard).toEqual(board);
+    const action = (await response.json()).dashboard;
+    // The same board a poll returns; only who is asking differs (the stealer acted, Ada polls).
+    expect(action).toEqual({ ...board, viewer: action.viewer });
     expect(gift(board, 1)).toMatchObject({ holder: { memberId: second.id }, stealCount: 1, locked: false });
     expect(board.upNow?.memberId).toBe(first.id);
     expect(board.turnClockRunning).toBe(true);

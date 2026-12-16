@@ -2,7 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, undoLimit, type Actor, type GameEvent } from "@/engine";
 import { games } from "@/db/schema";
 import { checkClock, runClock } from "./clock";
-import { dashboardView } from "./dashboard";
+import { dashboardFor } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { staffAccess } from "./gifts";
@@ -38,7 +38,7 @@ export async function undoStep(deps: Deps, request: Request, gameId: string): Pr
     const history = await runClock(tx, gameId, deps.now());
     const decision = decide({ history, command: { type: "Undo" }, version, actor: staff, now: deps.now() });
     const names = await displayNames(tx, gameId);
-    if (!decision.ok) return { kind: "rejected", decision, names } as const;
+    if (!decision.ok) return { kind: "rejected", decision, names, history } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
     return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
@@ -49,14 +49,16 @@ export async function undoStep(deps: Deps, request: Request, gameId: string): Pr
   await sendTurnEmails(deps, gameId);
   if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   const forHost = staff.role === "host";
+  // The host acts through their seat, as on a poll: their place in a list is the seat's id, not the account's.
+  const viewer = { memberId: forHost ? (staff.hostMemberId ?? staff.memberId) : staff.memberId, role: staff.role };
   if (outcome.kind === "rejected") {
-    const { decision, names } = outcome;
+    const { decision, names, history } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, forHost) }, 409);
+      return json({ error: decision.reason, dashboard: dashboardFor(deps, gameId, decision.board, history, names, viewer, forHost) }, 409);
     }
     return json({ error: decision.reason }, 422);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, forHost) });
+  return json({ id: gameId, dashboard: dashboardFor(deps, gameId, outcome.board, outcome.after, outcome.names, viewer, forHost) });
 }
 
 /**

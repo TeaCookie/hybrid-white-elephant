@@ -2,9 +2,9 @@ import { randomBytes } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { decide, deriveBoard, type Command } from "@/engine";
 import type { Db } from "@/db/client";
-import { games } from "@/db/schema";
+import { games, members } from "@/db/schema";
 import { runClock } from "./clock";
-import { dashboardView } from "./dashboard";
+import { dashboardFor } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { appendEvents } from "./handlers";
@@ -76,11 +76,14 @@ export async function hostTurnAction(
     const history = await runClock(tx, gameId, deps.now());
     const decision = decide({ history, command, version, actor: { memberId: hostId, role: "host" }, now: deps.now() });
     const names = await displayNames(tx, gameId);
-    if (!decision.ok) return { kind: "rejected", decision, names } as const;
+    // The host acts through their seat, as on a poll: their place in a list is the seat's id, not the account's.
+    const [hostSeat] = await tx.select({ id: members.id }).from(members).where(and(eq(members.gameId, gameId), eq(members.hostId, hostId)));
+    const viewer = { memberId: hostSeat?.id ?? hostId, role: "host" };
+    if (!decision.ok) return { kind: "rejected", decision, names, history, viewer } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
     await onSaved?.(tx);
-    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
+    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved, viewer } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
@@ -89,11 +92,11 @@ export async function hostTurnAction(
   if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   if (outcome.kind === "invalid") return json({ error: outcome.error }, 422);
   if (outcome.kind === "rejected") {
-    const { decision, names } = outcome;
+    const { decision, names, history, viewer } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, true) }, 409);
+      return json({ error: decision.reason, dashboard: dashboardFor(deps, gameId, decision.board, history, names, viewer, true) }, 409);
     }
     return json({ error: decision.reason }, 422);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, true) });
+  return json({ id: gameId, dashboard: dashboardFor(deps, gameId, outcome.board, outcome.after, outcome.names, outcome.viewer, true) });
 }
