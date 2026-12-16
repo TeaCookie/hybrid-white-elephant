@@ -107,13 +107,14 @@ export const members = pgTable(
   (t) => [
     foreignKey({ columns: [t.gameId, t.hostId], foreignColumns: [games.id, games.hostId], name: "members_game_host_fk" }).onDelete("cascade"),
     uniqueIndex("members_game_host").on(t.gameId).where(sql`${t.hostId} is not null`),
+    // Null until the member chooses one (an invited or departed seat has none), but never blank.
+    check("members_display_name_not_blank", sql`${t.displayName} is null or ${t.displayName} ~ '[^[:space:]]'`),
     unique("members_game_email_hash").on(t.gameId, t.emailHash),
     uniqueIndex("members_game_display_name").on(t.gameId, t.displayNameKey).where(sql`${t.displayNameKey} is not null`),
     // A name and its lookup key exist together or not at all.
     check("members_name_and_key_together", sql`(${t.displayName} is null) = (${t.displayNameKey} is null)`),
     // The host is a person in their own game from the moment it exists.
     check("members_host_is_named", sql`${t.hostId} is null or ${t.displayName} is not null`),
-    check("members_name_not_blank", sql`${t.displayName} is null or btrim(${t.displayName}) <> ''`),
   ],
 );
 

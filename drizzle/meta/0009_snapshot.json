@@ -1,5 +1,5 @@
 {
-  "id": "1b680857-2592-4247-9638-a78feb504553",
+  "id": "bece3f0b-8888-483e-9416-d56bb7fe472c",
   "prevId": "a3f95371-a891-4edd-9ea3-1895d088088f",
   "version": "7",
   "dialect": "postgresql",
@@ -815,6 +815,13 @@
           "primaryKey": false,
           "notNull": false
         },
+        "plays": {
+          "name": "plays",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "display_name": {
           "name": "display_name",
           "type": "text",
@@ -936,17 +943,9 @@
       },
       "policies": {},
       "checkConstraints": {
-        "members_name_and_key_together": {
-          "name": "members_name_and_key_together",
-          "value": "(\"members\".\"display_name\" is null) = (\"members\".\"display_name_key\" is null)"
-        },
-        "members_host_is_named": {
-          "name": "members_host_is_named",
-          "value": "\"members\".\"host_id\" is null or \"members\".\"display_name\" is not null"
-        },
-        "members_name_not_blank": {
-          "name": "members_name_not_blank",
-          "value": "\"members\".\"display_name\" is null or btrim(\"members\".\"display_name\") <> ''"
+        "members_display_name_not_blank": {
+          "name": "members_display_name_not_blank",
+          "value": "\"members\".\"display_name\" is null or \"members\".\"display_name\" ~ '[^[:space:]]'"
         }
       },
       "isRLSEnabled": false

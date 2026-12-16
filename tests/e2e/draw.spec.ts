@@ -120,11 +120,22 @@ test.describe("the host's draw screen", () => {
     expect((await boardOf(page, gameId)).draw).toBeNull();
   });
 
-  test("cannot be run with no players, and says why", async ({ page }) => {
+  test("cannot be run with no players (nobody has a gift registered), and says why", async ({ page }) => {
     await openDraw(page, { players: [], gifts: 0 });
 
     await expect(runButton(page)).toHaveAttribute("aria-disabled", "true");
-    await expect(runButton(page)).toHaveAccessibleDescription("No player has joined and chosen a display name yet.");
+    await expect(runButton(page)).toHaveAccessibleDescription("No player has a gift registered yet.");
+  });
+
+  test("does not wait for someone who has joined without choosing a display name: they are not a player", async ({ page }) => {
+    const { gameId, join } = await seedGame(page.context(), { players: PLAYERS, gifts: 4 });
+    await join(null);
+
+    await page.goto(`/games/${gameId}/draw`);
+
+    await expect(runButton(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expect(page.getByRole("alert").filter({ hasText: "The draw is blocked" })).toHaveCount(0);
+    await expectPhoneFriendly(page);
   });
 
   test("shows the latest counts when the game changed after the screen was opened", async ({ page }) => {

@@ -223,7 +223,7 @@ export function DrawClient({ gameId }: { gameId: string }) {
                 {short.action}
               </LinkButton>
             ) : status.blocked === "no-players" ? (
-              <BlockedButton why="No player has joined and chosen a display name yet.">Start draw</BlockedButton>
+              <BlockedButton why="No player has a gift registered yet.">Start draw</BlockedButton>
             ) : asking ? (
               <Card className="we-confirm" labelledBy="confirm-title">
                 <div className="we-stack">

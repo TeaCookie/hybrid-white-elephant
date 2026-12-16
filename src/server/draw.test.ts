@@ -10,6 +10,7 @@ import { registerGift } from "./gifts";
 import { MEMBER_COOKIE, renameMember, setDisplayName } from "./members";
 import { hashToken } from "./passwords";
 import { getDrawStatus, runDraw } from "./draw";
+import { removePlayer } from "./host-edits";
 
 const START = new Date("2026-12-08T09:00:00Z");
 const { deps, photos, close } = createTestDeps(START);
@@ -54,7 +55,7 @@ async function newGame(host: string): Promise<string> {
   return (await response.json()).id;
 }
 
-async function seat(game: string, name: string, options: { named?: boolean } = {}): Promise<Seat> {
+async function seat(game: string, name: string, options: { named?: boolean; claimed?: boolean } = {}): Promise<Seat> {
   const named = options.named ?? true;
   const [member] = await deps.db
     .insert(members)
@@ -62,7 +63,7 @@ async function seat(game: string, name: string, options: { named?: boolean } = {
       gameId: game,
       displayName: named ? name : null,
       displayNameKey: named ? name.toLowerCase() : null,
-      claimedAt: new Date(),
+      claimedAt: (options.claimed ?? true) ? new Date() : null,
     })
     .returning({ id: members.id });
   const token = `member-token-${game}-${name}`;
@@ -343,14 +344,70 @@ describe("display names lock at the draw", () => {
     expect(await nameOf(bob)).toBe("Bob");
   });
 
-  it("locks the name of a seat that was not in the draw too, so the turn list can never change under anyone", async () => {
+  it("lets someone who has no name yet choose one after the draw, and locks it from then on", async () => {
     await registerGifts(3);
     expect((await draw({ seed: "s" })).status).toBe(200);
 
-    expect((await chooseName(dee, "Dee")).status).toBe(409);
+    expect((await chooseName(dee, "Dee")).status).toBe(200);
+    expect((await chooseName(dee, "Deirdre")).status).toBe(409);
+    expect(await nameOf(dee)).toBe("Dee");
   });
 
   it("still refuses an invalid name the way it always did", async () => {
     expect((await chooseName(ada, "   ")).status).toBe(422);
+  });
+});
+
+describe("someone who has taken their seat without choosing a display name", () => {
+  /** Eve takes her link and stops before the name step: an invitation, not a person in the game. */
+  const eveJoins = () => seat(gameId, "Eve", { named: false });
+  const chooseName = (who: Seat, displayName: string) =>
+    setDisplayName(
+      deps,
+      new Request("http://localhost/api/me/display-name", {
+        method: "PUT",
+        headers: { cookie: who.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      }),
+    );
+  const registerGiftFor = (broughtBy: string) => {
+    const form = new FormData();
+    form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
+    form.set("broughtBy", broughtBy);
+    return registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId);
+  };
+  const status = async () => (await getDrawStatus(deps, hostId, gameId)).json();
+
+  it("does not hold the draw up: they are not a player, so there is nobody to wait for", async () => {
+    await registerGifts(3);
+    await eveJoins();
+
+    expect(await status()).toMatchObject({ players: 3, blocked: null });
+    expect(await status()).not.toHaveProperty("unnamed");
+    const drawn: DrawBody = await (await draw({ seed: "s" })).json();
+    expect(drawn.draw.order).toHaveLength(3);
+  });
+
+  it("joins the game, with a turn, only by choosing a name and having a gift registered for them", async () => {
+    await registerGifts(3);
+    const eve = await eveJoins();
+    expect((await draw({ seed: "s" })).status).toBe(200);
+
+    expect((await registerGiftFor(eve.id)).status).toBe(422);
+    expect((await chooseName(eve, "Eve")).status).toBe(200);
+    expect((await registerGiftFor(eve.id)).status).toBe(201);
+
+    const board = (await (await getHostGame(deps, hostId, gameId)).json()).board;
+    expect(board.draw.order).toHaveLength(4);
+    expect(board.draw.order.at(-1)).toBe(eve.id);
+  });
+});
+
+describe("the database", () => {
+  it("refuses a blank display name, however the row is written", async () => {
+    for (const displayName of ["", "   ", "\t\n"]) {
+      const write = deps.db.update(members).set({ displayName }).where(eq(members.id, ada.id));
+      await expect(write).rejects.toMatchObject({ cause: { constraint_name: "members_display_name_not_blank" } });
+    }
   });
 });

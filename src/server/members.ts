@@ -415,13 +415,15 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
- * Saves a member's display name unless the draw has run: names lock at the draw, because the turn list shows them.
- * The game's row is locked while this checks, so a name cannot change in the middle of the draw.
+ * Saves a member's display name. Names lock at the draw, because the turn list shows them; a member who has none yet
+ * is not in that list, so may still choose one. The game's row is locked while this checks, so a name cannot change
+ * in the middle of the draw.
  */
 async function changeDisplayName(deps: Deps, gameId: string, memberId: string, displayName: string): Promise<"changed" | "locked"> {
   return deps.db.transaction(async (tx) => {
     await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).for("update");
-    if (deriveBoard(await loadHistory(tx, gameId)).draw) return "locked";
+    const [member] = await tx.select({ displayName: members.displayName }).from(members).where(eq(members.id, memberId));
+    if (member?.displayName != null && deriveBoard(await loadHistory(tx, gameId)).draw) return "locked";
     await tx
       .update(members)
       .set({ displayName, displayNameKey: displayName.normalize("NFKC").toLowerCase() })
@@ -430,7 +432,7 @@ async function changeDisplayName(deps: Deps, gameId: string, memberId: string, d
   });
 }
 
-/** Chooses the signed-in member's display name. Names are unique within a game, ignoring case, and lock at the draw. */
+/** Chooses the signed-in member's display name. Names are unique within a game, ignoring case, and lock at the draw once chosen. */
 export async function setDisplayName(deps: Deps, request: Request): Promise<Response> {
   const member = await currentMember(deps, request);
   if (!member) return json({ error: "not-signed-in" }, 401);
