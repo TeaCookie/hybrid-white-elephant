@@ -200,6 +200,9 @@ export function LoginFlow({ loggedOut }: { loggedOut: boolean }) {
         <Link className="we-btn we-btn-quiet" href="/signup">
           New host? Create an account
         </Link>
+        <Link className="we-btn we-btn-quiet" href="/privacy">
+          What we store
+        </Link>
       </nav>
     </PageShell>
   );
