@@ -1,5 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { emailSends } from "@/db/schema";
+import { emailSends, members } from "@/db/schema";
+import { encryptEmail } from "./member-crypto";
+import { testEmailKeys } from "../../tests/support";
 import { jsonRequest } from "../../tests/support";
 import { createGameFixture } from "../../tests/game-fixture";
 import { getEmailFlags, setEmailFlags } from "./email-flags";
@@ -166,6 +168,23 @@ describe("game ended", () => {
     const to = email.sent.filter((m) => m.subject.startsWith("The game has ended")).map((m) => m.to);
     // The host holds a member seat too.
     expect(to.sort()).toEqual([...fixture.players.map((p) => p.email), fixture.cy.email, "host@example.com"].sort());
+  });
+});
+
+describe("an invitation with no name", () => {
+  it("hears nothing about the game, not even that it ended: it is not in the game", async () => {
+    await enableAll();
+    await deps.db.insert(members).values({ gameId: fixture.gameId, emailCiphertext: encryptEmail(testEmailKeys, "pending@example.com") });
+    await deps.db.insert(members).values({ gameId: fixture.gameId, claimedAt: deps.now(), emailCiphertext: encryptEmail(testEmailKeys, "opened@example.com") });
+    await fixture.startGame();
+    await playToTheEnd();
+
+    await end();
+
+    const everyone = email.sent.map((m) => m.to);
+    expect(everyone).not.toContain("pending@example.com");
+    expect(everyone).not.toContain("opened@example.com");
+    expect(email.sent.some((m) => m.subject.startsWith("The game has ended"))).toBe(true);
   });
 });
 

@@ -1,9 +1,9 @@
-import { and, eq, isNull } from "drizzle-orm";
 import { deriveBoard, type Board, type GameEvent } from "@/engine";
 import { members, type EmailKind } from "@/db/schema";
 import type { Deps } from "./deps";
 import { describeError } from "./handlers";
 import { sendToHost, sendToMember } from "./member-mail";
+import { personIn } from "./seats";
 
 type Member = typeof members.$inferSelect;
 
@@ -26,10 +26,9 @@ export async function sendEventEmails(deps: Deps, gameId: string, before: readon
   const added = after.slice(before.length);
   if (added.length === 0) return;
   try {
-    const roster = await deps.db
-      .select()
-      .from(members)
-      .where(and(eq(members.gameId, gameId), isNull(members.removedAt)));
+    // Only people in the game get its emails. An invitation that has not been given a name is not in it, so it hears
+    // nothing: not that the game ended, and not that anyone's place changed.
+    const roster = await deps.db.select().from(members).where(personIn(gameId));
     const member = (id: string) => roster.find((m) => m.id === id);
     const name = (id: string) => member(id)?.displayName ?? "Someone";
     const board = deriveBoard(after);
