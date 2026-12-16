@@ -250,3 +250,11 @@ body > main:not([class]){padding:2rem 1rem}
 .we-section-title{margin:0;font-size:20px;color:var(--b900)}
 .we-gift-row{display:flex;align-items:center;gap:12px;overflow-wrap:anywhere}
 .we-thumb{flex:none;width:64px;height:64px;border-radius:12px;object-fit:cover;font-size:10px;color:var(--muted);background-image:repeating-linear-gradient(45deg,rgba(var(--b700-rgb),.09) 0 6px,transparent 6px 12px);box-shadow:inset 0 0 0 1px rgba(var(--b700-rgb),.14)}
+
+/* rule history: one version's values as label-and-value rows; long values wrap under the label rather than pushing sideways */
+.we-rule-rows{margin:0;display:flex;flex-direction:column;gap:8px}
+.we-rule-rows>div{display:flex;justify-content:space-between;align-items:flex-start;gap:6px 16px;flex-wrap:wrap}
+.we-rule-rows dt{font-size:14px;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.we-rule-rows dd{margin:0;font-weight:600;font-size:15px;text-align:right;min-width:0;overflow-wrap:anywhere}
+.we-rule-frozen{display:flex;gap:6px;align-items:flex-start;font-weight:600;text-align:left;margin-top:4px}
+.we-rule-frozen svg{margin-top:1px}
