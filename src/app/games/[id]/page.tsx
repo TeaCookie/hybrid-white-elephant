@@ -125,6 +125,7 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
           <LinkButton href={`/games/${id}/draw`} variant="primary">
             {game.state === "before-draw" ? "Go to the draw" : "See the draw"}
           </LinkButton>
+          <LinkButton href={`/games/${id}/rules`}>Game rules</LinkButton>
         </div>
       )}
     </PageShell>
