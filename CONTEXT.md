@@ -5,7 +5,7 @@ A web app for running a white elephant gift exchange across a team that is never
 ## Language
 
 **Invitation**:
-An email address and a personal link the host has sent, before its holder has entered a name. It is not someone in the game: it is never listed to players or in any roster, cannot be tagged with a gift, drawn, appointed a helper or renamed by the host, and sees nothing of the game. The host sees pending invitations apart from the people, by address. It becomes a **Person** only when its holder enters a name themselves.
+An email address and a personal link the host has sent, before its holder has entered a name. It is not someone in the game: it is never listed to players or in any roster, cannot be tagged with a gift, drawn, appointed a helper or renamed by the host, and sees only the game's name and, before the draw, player cards with greyed-out gift placeholders — never real photos or game state. The host sees pending invitations apart from the people, by address. It becomes a **Person** only when its holder enters a name themselves.
 _Avoid_: Unnamed member, pending player, invisible player
 
 **Person**:
@@ -100,7 +100,7 @@ A player's place in the original seeded random shuffle that sets the turn order.
 _Avoid_: Turn number, rank, seed (the seed is the shuffle's input, not a position)
 
 **Rules**:
-The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person (twice in a row), maximum steals per chain, early locking, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start.
+The house settings the host chooses for one game: steal limit, immediate steal-back, repeat-steal from the same person (twice in a row), maximum steals per chain, final-swap percentage, timezone, working days and hours, reminder time and deadline length (one working day unless set otherwise). The final-swap percentage is visible to everyone from the start. Locking a gift early is not a rule: the host can set any opened gift's lock directly at any time.
 _Avoid_: Settings, config, options
 
 **Rule version**:

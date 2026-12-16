@@ -276,14 +276,14 @@ describe("the limit of three active games", () => {
     const first = await createdId("Marketing", { stealLimit: 2 });
     const second = await createdId("Engineering", { stealLimit: 5 });
 
-    expect((await edit(first, 1, { earlyLocking: true })).status).toBe(200);
+    expect((await edit(first, 1, { immediateStealBack: true })).status).toBe(200);
 
     const a = await (await getHostGame(deps, hostId, first)).json();
     const b = await (await getHostGame(deps, hostId, second)).json();
     expect(a.board).toMatchObject({ name: "Marketing", version: 2, ruleVersion: 2 });
-    expect(a.board.rules).toMatchObject({ stealLimit: 2, earlyLocking: true });
+    expect(a.board.rules).toMatchObject({ stealLimit: 2, immediateStealBack: true });
     expect(b.board).toMatchObject({ name: "Engineering", version: 1, ruleVersion: 1 });
-    expect(b.board.rules).toMatchObject({ stealLimit: 5, earlyLocking: false });
+    expect(b.board.rules).toMatchObject({ stealLimit: 5, immediateStealBack: false });
   });
 });
 

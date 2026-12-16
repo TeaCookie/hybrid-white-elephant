@@ -38,8 +38,6 @@ export type Rules = {
   repeatStealFromSamePerson: boolean;
   /** The most steals in one chain of turns, or null for no cap. */
   maxStealsPerChain: number | null;
-  /** Whether a gift can be locked early. Stored with the rules, but nothing enforces it yet. */
-  earlyLocking: boolean;
   /** The share of players, by original draw position, offered the final swap. 0 disables it. */
   finalSwapPercent: number;
   /** The game's single IANA timezone. */
@@ -58,7 +56,6 @@ export const DEFAULT_RULES: Rules = {
   immediateStealBack: false,
   repeatStealFromSamePerson: false,
   maxStealsPerChain: null,
-  earlyLocking: false,
   finalSwapPercent: 0,
   timezone: "UTC",
   workingDays: [1, 2, 3, 4, 5],
@@ -558,6 +555,8 @@ function hasUnknownRule(changes: unknown): boolean {
 /** Lays the host's changes over a set of rules. Unknown keys and undefined values are ignored; the days come out sorted. */
 function mergeRules(base: Rules, changes: Partial<Rules> | undefined): Rules {
   const merged: Rules = { ...base, workingHours: { ...base.workingHours }, workingDays: [...base.workingDays] };
+  // Rule versions saved before `earlyLocking` was removed carry the key; new versions drop it.
+  Reflect.deleteProperty(merged, "earlyLocking");
   if (changes === null || typeof changes !== "object") return merged;
   const source = changes as Record<string, unknown>;
   const target = merged as Record<string, unknown>;
@@ -574,8 +573,7 @@ function mergeRules(base: Rules, changes: Partial<Rules> | undefined): Rules {
 export function validateRules(rules: Rules): RulesRejection | null {
   if (
     typeof rules.immediateStealBack !== "boolean" ||
-    typeof rules.repeatStealFromSamePerson !== "boolean" ||
-    typeof rules.earlyLocking !== "boolean"
+    typeof rules.repeatStealFromSamePerson !== "boolean"
   ) {
     return "invalid-rules";
   }
@@ -609,7 +607,6 @@ function rulesEqual(a: Rules, b: Rules): boolean {
       r.immediateStealBack,
       r.repeatStealFromSamePerson,
       r.maxStealsPerChain,
-      r.earlyLocking,
       r.finalSwapPercent,
       r.timezone,
       r.workingDays,

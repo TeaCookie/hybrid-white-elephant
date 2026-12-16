@@ -12,7 +12,7 @@
 11. As a host, I want to set the steal limit that locks a gift, so that the game matches our house rules.
 12. As a host, I want to choose whether a player may steal back immediately, so that I can allow or forbid it.
 13. As a host, I want to choose whether a player may steal from the same person twice in a row, so that I can prevent ping-pong.
-14. As a host, I want to set a maximum number of steals per turn chain and whether a gift can be locked early, so that the game doesn't drag on.
+14. As a host, I want to set a maximum number of steals per turn chain, so that the game doesn't drag on.
 15. As a host, I want to set the final-swap percentage, so that early players aren't unfairly disadvantaged in a large game.
 16. As a host, I want the final-swap percentage visible to all players from the start, so that nobody feels the rules changed after the fact.
 17. As a host, I want the final-swap percentage frozen when the last regular turn begins, so that it can't be changed once the outcome is visible.

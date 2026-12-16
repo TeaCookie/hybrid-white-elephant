@@ -9,4 +9,4 @@
 
 ## Participation boundary
 
-A game membership/role is not itself player participation. A member becomes a player only after their first gift is registered. See [Gift Registration Defines Game Participation](../decisions/2026-12-08-gift-registration-participation.md) for authoritative role-independent participation, access, and authorization requirements. A helper may remain a non-playing member.
+A game membership/role is not itself player participation. A member becomes a player only after their first gift is registered. See [Gift Registration Defines Game Participation](../decisions/2026-12-08-gift-registration-participation.md) for authoritative role-independent participation, access, and authorization requirements. A helper may remain a non-playing member. Access is also phased by the draw: before it runs, non-staff viewers see player cards with gift placeholders rather than real photos; once it runs, the in-play board is limited to participants, the host and helpers at their staff work (see [Pre-draw placeholders and phased visibility](../decisions/2026-12-15-pre-draw-placeholders-and-visibility.md)).
