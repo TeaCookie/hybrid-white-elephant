@@ -250,3 +250,15 @@ body > main:not([class]){padding:2rem 1rem}
 .we-section-title{margin:0;font-size:20px;color:var(--b900)}
 .we-gift-row{display:flex;align-items:center;gap:12px;overflow-wrap:anywhere}
 .we-thumb{flex:none;width:64px;height:64px;border-radius:12px;object-fit:cover;font-size:10px;color:var(--muted);background-image:repeating-linear-gradient(45deg,rgba(var(--b700-rgb),.09) 0 6px,transparent 6px 12px);box-shadow:inset 0 0 0 1px rgba(var(--b700-rgb),.14)}
+
+/* invite by email: an address box with its Remove button beside it, and the permission checkbox as a full 44px-tall label */
+.we-email-row{display:flex;gap:8px;align-items:center}
+.we-email-row .we-input{flex:1;min-width:0}
+.we-email-remove{flex:none;min-width:44px;padding:0 14px}
+.we-check{display:flex;gap:10px;align-items:flex-start;min-height:var(--tap);padding:6px 0;cursor:pointer}
+.we-check input{flex:none;width:24px;height:24px;margin:2px 0 0;padding:0;accent-color:var(--b700)}
+.we-check input:focus-visible{outline:3px solid var(--b900);outline-offset:3px}
+.we-field-error{display:flex;gap:6px;align-items:flex-start;font-size:13px;line-height:1.35;font-weight:600;color:var(--b900)}
+.we-field-error svg{margin-top:1px}
+.we-result-row{display:flex;gap:10px;align-items:flex-start;background:var(--paper);border-radius:var(--r-md);padding:12px 16px;box-shadow:var(--shadow-1);overflow-wrap:anywhere}
+.we-result-row svg{flex:none;margin-top:2px;color:var(--b700)}
