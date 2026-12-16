@@ -119,6 +119,8 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
         </>
       )}
 
+      <LinkButton href={`/games/${id}/rules/history`}>Rule history</LinkButton>
+
       {game.state !== "finished" && (
         <div className="we-foot-action we-stack">
           <LinkButton href={`/games/${id}/gifts`}>Register gifts</LinkButton>
