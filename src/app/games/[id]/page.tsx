@@ -9,6 +9,7 @@ import { LinkButton } from "@/ui/buttons";
 import { GameStateChip } from "@/ui/game-state";
 import { HostAccount } from "@/ui/host-account";
 import { PageShell, RoleChip } from "@/ui/page-shell";
+import { RotateLink } from "./rotate-link";
 
 export const metadata: Metadata = { title: "Game · Hybrid White Elephant", robots: { index: false }, referrer: "no-referrer" };
 
@@ -90,6 +91,9 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
                   Playing, with no gift of theirs in the game now.
                 </p>
               )}
+              {game.state !== "finished" && !player.you && (
+                <RotateLink gameId={id} memberId={player.memberId} displayName={player.displayName} />
+              )}
             </MemberCard>
           ))}
         </ul>
@@ -104,6 +108,9 @@ export default async function GameHomePage({ params }: { params: Promise<{ id: s
                 <p className="we-muted" style={{ margin: 0 }}>
                   {member.helper ? "Helping. Plays once a gift is registered for them." : "Not playing until a gift is registered."}
                 </p>
+                {game.state !== "finished" && !member.you && (
+                  <RotateLink gameId={id} memberId={member.memberId} displayName={member.displayName} />
+                )}
               </MemberCard>
             ))}
           </ul>
