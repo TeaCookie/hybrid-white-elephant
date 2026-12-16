@@ -53,6 +53,7 @@ test.describe("host log in", () => {
     await expect(page.getByText("Players don't log in. They use their invite link.")).toBeVisible();
     await expect(page.getByRole("link", { name: "Forgot your password?" })).toHaveAttribute("href", "/forgot-password");
     await expect(page.getByRole("link", { name: "New host? Create an account" })).toHaveAttribute("href", "/signup");
+    await expect(page.getByRole("link", { name: "What we store" })).toHaveAttribute("href", "/privacy");
     await expectPhoneFriendly(page);
   });
 
