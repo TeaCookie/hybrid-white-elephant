@@ -5,6 +5,7 @@ import { listGames, MAX_ACTIVE_GAMES } from "@/server/handlers";
 import type { GameState } from "@/server/game-roster";
 import { signedInHost } from "@/server/page-session";
 import { productionDeps } from "@/server/production";
+import { LinkButton } from "@/ui/buttons";
 import { GameStateChip } from "@/ui/game-state";
 import { HostAccount } from "@/ui/host-account";
 import { Card, PageShell, RoleChip } from "@/ui/page-shell";
@@ -35,10 +36,16 @@ export default async function GamesPage() {
             <p className="we-muted" style={{ margin: 0 }}>
               Games you create show up here, with where each one has got to.
             </p>
+            <LinkButton href="/games/new" variant="primary">
+              Create a game
+            </LinkButton>
           </div>
         </Card>
       ) : (
         <>
+          <LinkButton href="/games/new" variant="primary">
+            Create a game
+          </LinkButton>
           <ul role="list" className="we-list">
             {games.map((game) => (
               <li key={game.id}>
@@ -62,6 +69,12 @@ export default async function GamesPage() {
           <p className="we-small we-muted" style={{ margin: 0 }}>
             {games.filter((g) => g.active).length} of {MAX_ACTIVE_GAMES} active games used.
           </p>
+          {games.filter((g) => g.active).length >= MAX_ACTIVE_GAMES && (
+            <p className="we-small we-muted" style={{ margin: 0 }}>
+              You already have three active games, the most you can run at the same time. End an active game before starting
+              another — a game that has finished no longer counts.
+            </p>
+          )}
         </>
       )}
     </PageShell>
