@@ -1,13 +1,14 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { shuffleWithSeed } from "@/engine";
-import { games, hostSessions, hosts, memberSessions, members } from "@/db/schema";
+import { games, hostSessions, hosts, memberInvites, memberSessions, members } from "@/db/schema";
 import { createTestDeps, jsonRequest } from "../../tests/support";
 import { SESSION_COOKIE } from "./accounts";
-import { createGame, getHostGame } from "./handlers";
+import { createGame, getHostGame, loadHistory } from "./handlers";
 import { jpeg } from "../../tests/photo-fixtures";
 import { registerGift } from "./gifts";
-import { MEMBER_COOKIE, renameMember, setDisplayName } from "./members";
+import { leaveSeat } from "./leaving";
+import { claimInvite, MEMBER_COOKIE, renameMember, setDisplayName } from "./members";
 import { hashToken } from "./passwords";
 import { getDrawStatus, runDraw } from "./draw";
 import { removePlayer } from "./host-edits";
@@ -400,6 +401,272 @@ describe("someone who has taken their seat without choosing a display name", () 
     const board = (await (await getHostGame(deps, hostId, gameId)).json()).board;
     expect(board.draw.order).toHaveLength(4);
     expect(board.draw.order.at(-1)).toBe(eve.id);
+  });
+});
+
+type Boardish = { turnHolder: string | null; waiting: string[]; removedPlayers: string[]; draw: { seed: string; order: string[] } | null };
+
+describe("the draw and late joins are serialized (#77)", () => {
+  const giftFor = (broughtBy: string) => {
+    const form = new FormData();
+    form.set("photo", new File([jpeg() as BlobPart], "gift.jpg", { type: "image/jpeg" }));
+    form.set("broughtBy", broughtBy);
+    return registerGift(deps, withCookie(hostCookie, `/api/games/${gameId}/gifts`, "POST", form), gameId);
+  };
+  const board = async (): Promise<Boardish & { version: number }> => (await (await getHostGame(deps, hostId, gameId)).json()).board;
+  const events = () => loadHistory(deps.db, gameId);
+  const chooseName = (who: Seat, displayName: string) =>
+    setDisplayName(
+      deps,
+      new Request("http://localhost/api/me/display-name", {
+        method: "PUT",
+        headers: { cookie: who.cookie, "content-type": "application/json" },
+        body: JSON.stringify({ displayName }),
+      }),
+    );
+  /** The active turn list: whoever is up, then everyone still to play. */
+  const active = (b: Boardish) => [b.turnHolder, ...b.waiting].filter((id): id is string => id !== null);
+  /** Every eligible active player appears exactly once in the active turn list: nobody lost, nobody twice. */
+  const expectActiveExactlyOnce = (b: Boardish) => {
+    const list = active(b);
+    expect(new Set(list).size).toBe(list.length);
+    expect(new Set(list)).toEqual(new Set((b.draw?.order ?? []).filter((id) => !b.removedPlayers.includes(id))));
+  };
+
+  it("includes a first gift that lands before the draw commits", async () => {
+    await registerGifts(3);
+    expect((await giftFor(cy.id)).status).toBe(201);
+
+    const drawn: DrawBody = await (await draw({ seed: "photo-finish" })).json();
+
+    expect(drawn.draw.order.map((p) => p.memberId)).toEqual(shuffleWithSeed([ada.id, bob.id, hana.id, cy.id].sort(), "photo-finish"));
+    expectActiveExactlyOnce(await board());
+  });
+
+  it("appends a first gift right after the draw without touching the seed, the positions or the draw in history", async () => {
+    await registerGifts(3);
+    const drawn: DrawBody = await (await draw({ seed: "sleigh-bells" })).json();
+    const before = await board();
+
+    expect((await giftFor(cy.id)).status).toBe(201);
+
+    const after = await board();
+    expect(after.draw?.seed).toBe("sleigh-bells");
+    expect(after.draw?.order).toEqual([...drawn.draw.order.map((p) => p.memberId), cy.id]);
+    expect(after.waiting).toEqual([...before.waiting, cy.id]);
+    expect(after.turnHolder).toBe(before.turnHolder);
+    // A second gift adds to the pool, never another turn.
+    expect((await giftFor(cy.id)).status).toBe(201);
+    expect((await board()).waiting).toEqual(after.waiting);
+    const log = await events();
+    expect(log.filter((e) => e.type === "DrawRun")).toEqual([
+      expect.objectContaining({ seed: "sleigh-bells", order: drawn.draw.order.map((p) => p.memberId) }),
+    ]);
+    expect(log.filter((e) => e.type === "PlayerAdded" && e.memberId === cy.id && e.viaGift)).toHaveLength(1);
+    expectActiveExactlyOnce(await board());
+  });
+
+  it("serializes a first gift racing the draw: the newcomer is drawn or appended, never lost or duplicated", async () => {
+    await registerGifts(3);
+    const version = await boardVersion();
+    const [gift, first] = await Promise.all([
+      giftFor(cy.id),
+      runDraw(deps, hostId, gameId, jsonRequest(`/api/games/${gameId}/draw`, "POST", { seed: "photo-finish", version })),
+    ]);
+
+    expect(gift.status).toBe(201);
+    if (first.status !== 200) {
+      // The gift committed first, so the draw was based on an old version: the host draws again from the latest one.
+      expect(first.status).toBe(409);
+      expect((await draw({ seed: "photo-finish" })).status).toBe(200);
+    }
+
+    const b = await board();
+    expect(b.draw?.seed).toBe("photo-finish");
+    const three = shuffleWithSeed([ada.id, bob.id, hana.id].sort(), "photo-finish");
+    const four = shuffleWithSeed([ada.id, bob.id, hana.id, cy.id].sort(), "photo-finish");
+    // Either Cy was in when the draw committed, or he was appended after it: his place is the end either way round.
+    expect([[...three, cy.id], four]).toContainEqual(b.draw?.order);
+    expect((await events()).filter((e) => e.type === "DrawRun")).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("appends someone exactly once when several of their first gifts are registered at the same moment", async () => {
+    await registerGifts(3);
+    expect((await draw({ seed: "s" })).status).toBe(200);
+
+    const responses = await Promise.all([giftFor(cy.id), giftFor(cy.id), giftFor(cy.id)]);
+
+    expect(responses.map((r) => r.status)).toEqual([201, 201, 201]);
+    const labels = await Promise.all(responses.map(async (r) => (await r.json()).gift.label));
+    expect(new Set(labels).size).toBe(3);
+    const b = await board();
+    expect(b.waiting.filter((id) => id === cy.id)).toHaveLength(1);
+    expect(b.draw?.order.filter((id) => id === cy.id)).toHaveLength(1);
+    expect(b.draw?.order.at(-1)).toBe(cy.id);
+    expect((await events()).filter((e) => e.type === "PlayerAdded" && e.memberId === cy.id)).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("runs the draw exactly once when it is submitted twice at the same moment", async () => {
+    await registerGifts(3);
+    const version = await boardVersion();
+    const submit = (seed: string) => runDraw(deps, hostId, gameId, jsonRequest(`/api/games/${gameId}/draw`, "POST", { seed, version }));
+    const [one, two] = await Promise.all([submit("first"), submit("second")]);
+
+    expect([one.status, two.status].sort()).toEqual([200, 409]);
+    const winner = one.status === 200 ? one : two;
+    const seed = (await winner.json()).draw.seed;
+    const b = await board();
+    expect(b.draw?.seed).toBe(seed);
+    expect((await events()).filter((e) => e.type === "DrawRun")).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("claims an invitation exactly once when the link is continued twice at the same moment, then appends them on their first gift", async () => {
+    await registerGifts(3);
+    expect((await draw({ seed: "s" })).status).toBe(200);
+    const [member] = await deps.db.insert(members).values({ gameId }).returning({ id: members.id });
+    const token = "one-shot-link";
+    await deps.db.insert(memberInvites).values({ memberId: member!.id, tokenHash: hashToken(token), expiresAt: new Date("2026-12-22T09:00:00Z") });
+
+    const claim = () => claimInvite(deps, jsonRequest("/api/invites/claim", "POST", { token }));
+    const [one, two] = await Promise.all([claim(), claim()]);
+
+    expect([one.status, two.status].sort()).toEqual([200, 400]);
+    expect(await deps.db.select({ id: memberSessions.id }).from(memberSessions).where(eq(memberSessions.memberId, member!.id))).toHaveLength(1);
+    const winner = one.status === 200 ? one : two;
+    const cookie = (winner.headers.get("set-cookie") ?? "").split(";")[0]!;
+    expect(
+      (
+        await setDisplayName(
+          deps,
+          new Request("http://localhost/api/me/display-name", {
+            method: "PUT",
+            headers: { cookie, "content-type": "application/json" },
+            body: JSON.stringify({ displayName: "Newcomer" }),
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect((await giftFor(member!.id)).status).toBe(201);
+    const b = await board();
+    expect(b.draw?.order.at(-1)).toBe(member!.id);
+    expect(b.waiting.filter((id) => id === member!.id)).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("leaves a player removed before the draw out of it", async () => {
+    await registerGifts(3);
+    expect((await removePlayer(deps, hostId, gameId, bob.id, jsonRequest("/x", "POST", { version: await boardVersion() }))).status).toBe(200);
+
+    const drawn: DrawBody = await (await draw({ seed: "s" })).json();
+
+    expect(drawn.draw.order.map((p) => p.memberId).sort()).toEqual([ada.id, hana.id].sort());
+    expectActiveExactlyOnce(await board());
+  });
+
+  it("serializes a removal racing the draw: afterwards the player is out of the turn list either way", async () => {
+    await registerGifts(3);
+    const version = await boardVersion();
+    const remove = (v: number) => removePlayer(deps, hostId, gameId, bob.id, jsonRequest("/x", "POST", { version: v }));
+    const [removal, drawn] = await Promise.all([
+      remove(version),
+      runDraw(deps, hostId, gameId, jsonRequest(`/api/games/${gameId}/draw`, "POST", { seed: "race", version })),
+    ]);
+    // Whichever committed second was based on an old version: the host does it again from the latest one.
+    if (removal.status !== 200) expect((await remove(await boardVersion())).status).toBe(200);
+    if (drawn.status !== 200) expect((await draw({ seed: "race" })).status).toBe(200);
+
+    const b = await board();
+    expect(b.draw?.seed).toBe("race");
+    expect(b.removedPlayers).toContain(bob.id);
+    expect(active(b)).not.toContain(bob.id);
+    const log = await events();
+    expect(log.filter((e) => e.type === "DrawRun")).toHaveLength(1);
+    expect(log.filter((e) => e.type === "PlayerRemoved" && e.memberId === bob.id)).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("serializes a removal racing a late first gift: both land, in order, exactly once", async () => {
+    await registerGifts(3);
+    expect((await draw({ seed: "s" })).status).toBe(200);
+    const before = await board();
+    const target = before.waiting.at(-1)!; // the last still to play, never whoever is up
+    const version = before.version;
+    const remove = (v: number) => removePlayer(deps, hostId, gameId, target, jsonRequest("/x", "POST", { version: v }));
+    const [removal, gift] = await Promise.all([remove(version), giftFor(cy.id)]);
+
+    expect(gift.status).toBe(201);
+    if (removal.status !== 200) expect((await remove(await boardVersion())).status).toBe(200);
+
+    const after = await board();
+    expect(after.waiting).toEqual([...before.waiting.filter((id) => id !== target), cy.id]);
+    expect(after.draw?.order).toEqual([...(before.draw?.order ?? []), cy.id]);
+    expect(after.removedPlayers).toContain(target);
+    expectActiveExactlyOnce(after);
+  });
+
+  it("serializes someone leaving racing the draw: they are out of the turn list either way", async () => {
+    await registerGifts(3);
+    const version = await boardVersion();
+    const [left, first] = await Promise.all([
+      leaveSeat(deps, bob.id, "keep"),
+      runDraw(deps, hostId, gameId, jsonRequest(`/api/games/${gameId}/draw`, "POST", { seed: "race", version })),
+    ]);
+    if (first.status !== 200) {
+      expect(first.status).toBe(409);
+      expect((await draw({ seed: "race" })).status).toBe(200);
+    }
+
+    expect(left).toBe(true);
+    const b = await board();
+    expect(active(b)).not.toContain(bob.id);
+    expect((await events()).filter((e) => e.type === "DrawRun")).toHaveLength(1);
+    expectActiveExactlyOnce(b);
+  });
+
+  it("serializes a rename racing the draw: the name changes before it, or is locked by it", async () => {
+    await registerGifts(3);
+    const [renamed, drawn] = await Promise.all([chooseName(ada, "Ada L."), draw({ seed: "s" })]);
+
+    expect(drawn.status).toBe(200);
+    const [row] = await deps.db.select({ displayName: members.displayName }).from(members).where(eq(members.id, ada.id));
+    if (renamed.status === 200) expect(row?.displayName).toBe("Ada L.");
+    else {
+      expect(renamed.status).toBe(409);
+      expect(row?.displayName).toBe("Ada");
+    }
+  });
+
+  it("does not put a display name back on a seat whose owner left while the rename was waiting", async () => {
+    let release!: () => void;
+    let locked!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const acquired = new Promise<void>((resolve) => (locked = resolve));
+    const hold = deps.db.transaction(async (tx) => {
+      await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).for("update");
+      locked();
+      await gate;
+    });
+    await acquired;
+    try {
+      const renaming = chooseName(ada, "Back Again");
+      // Give the rename time to pass its sign-in check and queue on the game's row.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      await deps.db
+        .update(members)
+        .set({ displayName: null, displayNameKey: null, removedAt: new Date("2026-12-08T10:00:00Z") })
+        .where(eq(members.id, ada.id));
+      release();
+      const response = await renaming;
+      expect([401, 404]).toContain(response.status);
+      const [row] = await deps.db.select({ displayName: members.displayName }).from(members).where(eq(members.id, ada.id));
+      expect(row?.displayName).toBeNull();
+    } finally {
+      release();
+      await hold;
+    }
   });
 });
 
