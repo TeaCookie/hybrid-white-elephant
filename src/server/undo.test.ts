@@ -324,15 +324,16 @@ describe("players after the draw", () => {
     await startGame();
     const last = order[1]!;
 
+    // Poll as the host: the removed player may be Ada, who then sees only the limited board.
     expect((await asHostRemoving(last.id)).status).toBe(200);
-    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
+    expect((await dashboard(hostCookie)).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
 
     const added = await asHost(addPlayer, { memberId: last.id });
     expect(added.status).toBe(200);
-    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id, last.id]);
+    expect((await dashboard(hostCookie)).upNext.map((p) => p.memberId)).toEqual([order[2]!.id, last.id]);
 
     expect((await asHostRemoving(last.id)).status).toBe(200);
-    expect((await dashboard()).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
+    expect((await dashboard(hostCookie)).upNext.map((p) => p.memberId)).toEqual([order[2]!.id]);
   });
 
   it("refuses a person with no gift, one from another game and a made-up one", async () => {
@@ -351,7 +352,8 @@ describe("players after the draw", () => {
 
     expect((await asHostRemoving(order[0]!.id)).status).toBe(200);
 
-    expect((await dashboard()).gifts[0]).toMatchObject({ opened: true, holder: null, freePick: true });
+    // Poll as the host: the removed player may be Ada, who then sees only the limited board.
+    expect((await dashboard(hostCookie)).gifts[0]).toMatchObject({ opened: true, holder: null, freePick: true });
     expect((await take(order[1]!, 1)).status).toBe(200);
   });
 });

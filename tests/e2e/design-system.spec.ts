@@ -225,10 +225,10 @@ test.describe("the shared building blocks", () => {
     await expect(page.getByText("Maya Chen", { exact: true })).toBeVisible();
     await expect(page.getByText("Held by Maya Chen").first()).toBeVisible();
     await expect(page.getByText("Gift 3")).toBeVisible();
-    await expect(page.getByText("Opened and locked")).toBeVisible();
+    await expect(page.getByText("Opened and locked").first()).toBeVisible();
     await expect(page.getByRole("img", { name: /mustard-yellow scarf/ })).toBeVisible();
-    await expect(page.getByText("Held by Priya Nair")).toBeVisible();
-    await expect(page.getByText("Photo to follow")).toBeVisible();
+    await expect(page.getByText("Held by Priya Nair").first()).toBeVisible();
+    await expect(page.getByText("Photo to follow").first()).toBeVisible();
     await expect(page.getByText("Gift 20")).toHaveCount(1);
     // One wrapped gift is waiting to be opened; the rest of the pool is just wrapped.
     await expect(page.getByText("Waiting to be opened")).toBeVisible();

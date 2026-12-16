@@ -60,7 +60,7 @@ test.describe("the game board (dashboard)", () => {
     await expect(page.getByRole("banner").getByText("Host", { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { level: 1 })).toContainText("is up now");
     await expect(page.getByRole("heading", { level: 2, name: "Turn order" })).toBeVisible();
-    await expect(page.getByText("Up now")).toBeVisible();
+    await expect(page.getByText("Up now", { exact: true })).toBeVisible();
     // The turn list keeps its height and scrolls within itself, whatever the order does.
     const turnList = page.getByRole("region", { name: "Turn order" });
     expect(await turnList.evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
@@ -75,7 +75,8 @@ test.describe("the game board (dashboard)", () => {
 
     const pause = page.getByRole("button", { name: "Pause updates" });
     await pause.click();
-    await expect(pause).toHaveAttribute("aria-pressed", "true");
+    // The button takes the opposite label once pressed, so ask for it by its new name.
+    await expect(page.getByRole("button", { name: "Resume updates" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText(/Updates paused/)).toBeVisible();
     await page.getByRole("button", { name: "Resume updates" }).click();
     await expect(page.getByRole("button", { name: "Pause updates" })).toHaveAttribute("aria-pressed", "false");
@@ -103,7 +104,7 @@ test.describe("the game board (dashboard)", () => {
     const { gameId } = await seedGame(page.context(), { players: PLAYERS, gifts: 3 });
 
     const stranger = await (await browser.newContext()).newPage();
-    await stranger.goto(new URL(`/games/${gameId}/dashboard`, page.url()).href);
+    await stranger.goto(new URL(`/games/${gameId}/dashboard`, test.info().project.use.baseURL).href);
     await expect(stranger.getByText(/Sign in to see this game/)).toBeVisible();
     await stranger.context().close();
 

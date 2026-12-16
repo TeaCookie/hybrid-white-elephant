@@ -12,7 +12,7 @@ import {
 } from "@/engine";
 import { games } from "@/db/schema";
 import { runClock } from "./clock";
-import { dashboardView } from "./dashboard";
+import { dashboardFor } from "./dashboard";
 import type { Deps } from "./deps";
 import { displayNames } from "./draw";
 import { MAX_PHOTO_BYTES, photoExtension, sniffPhotoType } from "./gift-photos";
@@ -124,10 +124,11 @@ async function turnAction(
     const actor: Actor = { memberId: me.id, role: deriveBoard(history).helpers.includes(me.id) ? "helper" : "player" };
     const decision = decide({ history, command, version, actor, now: deps.now() });
     const names = await displayNames(tx, gameId);
-    if (!decision.ok) return { kind: "rejected", decision, names } as const;
+    const viewer = { memberId: me.id, role: actor.role };
+    if (!decision.ok) return { kind: "rejected", decision, names, history, viewer } as const;
 
     const saved = await appendEvents(tx, gameId, history, decision.events);
-    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
+    return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved, viewer } as const;
   });
 
   if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
@@ -135,13 +136,13 @@ async function turnAction(
   await sendTurnEmails(deps, gameId);
   if (outcome.kind === "saved") await sendEventEmails(deps, gameId, outcome.before, outcome.after);
   if (outcome.kind === "rejected") {
-    const { decision, names } = outcome;
+    const { decision, names, history, viewer } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names) }, 409);
+      return json({ error: decision.reason, dashboard: dashboardFor(deps, gameId, decision.board, history, names, viewer) }, 409);
     }
     return refusal(decision.reason);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names) });
+  return json({ id: gameId, dashboard: dashboardFor(deps, gameId, outcome.board, outcome.after, outcome.names, outcome.viewer) });
 }
 
 /**
@@ -170,6 +171,8 @@ export async function openingAction(
   // account, so confirm as the seat; otherwise they could confirm their own pick.
   const seat = staff.role === "host" ? await currentMember(deps, request) : null;
   const access: Actor = seat && seat.gameId === gameId ? { ...staff, memberId: seat.id } : staff;
+  // The host acts through their seat, as on a poll: their place in a list is the seat's id, not the account's.
+  const viewer = { memberId: access.role === "host" ? (access.hostMemberId ?? access.memberId) : access.memberId, role: access.role };
 
   const length = Number(request.headers.get("content-length") ?? 0);
   if (length > MAX_BODY_BYTES) return json({ error: "photo-too-large" }, 413);
@@ -216,7 +219,7 @@ export async function openingAction(
       const history = await runClock(tx, gameId, deps.now());
       const decision = decide({ history, command: toCommand(photoKey), version, actor: access, now: deps.now() });
       const names = await displayNames(tx, gameId);
-      if (!decision.ok) return { kind: "rejected", decision, names } as const;
+      if (!decision.ok) return { kind: "rejected", decision, names, history } as const;
 
       const saved = await appendEvents(tx, gameId, history, decision.events);
       return { kind: "saved", board: deriveBoard(saved), names, before: history, after: saved } as const;
@@ -232,11 +235,11 @@ export async function openingAction(
     // Nothing was saved, so the photo that came with it is not kept.
     await discardPhoto();
     if (outcome.kind === "not-found") return json({ error: "not-found" }, 404);
-    const { decision, names } = outcome;
+    const { decision, names, history } = outcome;
     if (decision.reason === "stale-version") {
-      return json({ error: decision.reason, dashboard: dashboardView(deps, gameId, decision.board, names, staff.role === "host") }, 409);
+      return json({ error: decision.reason, dashboard: dashboardFor(deps, gameId, decision.board, history, names, viewer, staff.role === "host") }, 409);
     }
     return json({ error: decision.reason }, 422);
   }
-  return json({ id: gameId, dashboard: dashboardView(deps, gameId, outcome.board, outcome.names, staff.role === "host") });
+  return json({ id: gameId, dashboard: dashboardFor(deps, gameId, outcome.board, outcome.after, outcome.names, viewer, staff.role === "host") });
 }
