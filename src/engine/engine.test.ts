@@ -72,7 +72,6 @@ describe("engine: creating a game", () => {
       immediateStealBack: true,
       repeatStealFromSamePerson: true,
       maxStealsPerChain: 5,
-      earlyLocking: true,
       finalSwapPercent: 25,
       timezone: "America/Vancouver",
       workingDays: [4, 1, 2, 3],
@@ -141,6 +140,9 @@ describe("engine: creating a game", () => {
     const typo = { stealLimt: 2 } as unknown as Partial<Rules>;
     expect(run({ type: "CreateGame", name: "G", rules: typo }, host)).toEqual({ ok: false, reason: "unknown-rule" });
     expect(run({ type: "UpdateRules", changes: typo }, host, [created])).toEqual({ ok: false, reason: "unknown-rule" });
+    // The removed earlyLocking rule is unknown now, not silently ignored.
+    const removed = { earlyLocking: true } as unknown as Partial<Rules>;
+    expect(run({ type: "UpdateRules", changes: removed }, host, [created])).toEqual({ ok: false, reason: "unknown-rule" });
   });
 
   it("rejects a name longer than 100 characters, and accepts exactly 100", () => {
@@ -357,8 +359,18 @@ describe("engine: versioned rule edits", () => {
   });
 
   it("keeps every rule the change leaves out", () => {
-    const result = run({ type: "UpdateRules", changes: { earlyLocking: true } }, host, [created]);
-    expect(result).toMatchObject({ ok: true, events: [{ rules: { ...DEFAULT_RULES, earlyLocking: true } }] });
+    const result = run({ type: "UpdateRules", changes: { immediateStealBack: true } }, host, [created]);
+    expect(result).toMatchObject({ ok: true, events: [{ rules: { ...DEFAULT_RULES, immediateStealBack: true } }] });
+  });
+
+  it("drops the removed earlyLocking rule from a legacy rule version when rules change again", () => {
+    const legacy: GameEvent = {
+      ...created,
+      rules: { ...DEFAULT_RULES, earlyLocking: true } as unknown as Rules,
+    };
+    const result = run({ type: "UpdateRules", changes: { stealLimit: 2 } }, host, [legacy]);
+    expect(result.ok && result.events[0]).toMatchObject({ type: "RulesChanged", rules: { stealLimit: 2 } });
+    if (result.ok) expect(result.events[0]).not.toHaveProperty(["rules", "earlyLocking"]);
   });
 
   it("numbers each further change in turn", () => {
